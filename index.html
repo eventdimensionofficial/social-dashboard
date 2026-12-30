@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Social Manager</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Accesso -->
+<section id="login" class="login" hidden>
+  <div class="login-box">
+    <h1>Social Manager</h1>
+    <p>Pubblicazione automatica di post, reel e storie su Instagram e Facebook, per tutte le tue pagine.</p>
+    <form id="login-form">
+      <label>Chiave di accesso GitHub
+        <input id="lg-token" type="password" autocomplete="off" placeholder="github_pat_…" required>
+      </label>
+      <label>Repository del motore
+        <input id="lg-repo" value="eventdimensionofficial/riviera-social-bot" required>
+      </label>
+      <label class="check"><input id="lg-ricorda" type="checkbox" checked> Ricorda su questo dispositivo</label>
+      <button class="btn primario" type="submit">Entra</button>
+      <p id="lg-errore" class="errore" hidden></p>
+    </form>
+    <details class="aiuto">
+      <summary>Come creo la chiave di accesso?</summary>
+      <ol>
+        <li>Apri <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a></li>
+        <li>Nome: <b>dashboard-social</b> · Scadenza: <b>1 anno</b></li>
+        <li>Repository access: <b>Only select repositories</b> → il repository del motore</li>
+        <li>Permissions → Repository: <b>Contents</b>, <b>Actions</b>, <b>Secrets</b> e <b>Variables</b> su <b>Read and write</b></li>
+        <li>Genera, copia la chiave e incollala qui sopra. Resta salvata solo su questo dispositivo.</li>
+      </ol>
+    </details>
+  </div>
+</section>
+
+<!-- App -->
+<div id="app" hidden>
+  <header class="top">
+    <div class="marchio">Social Manager</div>
+    <select id="sel-pagina" aria-label="Pagina social"></select>
+    <button id="btn-esci" class="btn piccolo fantasma" type="button">Esci</button>
+  </header>
+  <nav class="schede" id="schede">
+    <button data-v="panoramica" class="attiva">Panoramica</button>
+    <button data-v="calendario">Calendario</button>
+    <button data-v="grafiche">Grafiche</button>
+    <button data-v="impostazioni">Impostazioni</button>
+    <button data-v="nuova">+ Nuova pagina</button>
+    <button data-v="guida">Guida</button>
+  </nav>
+  <main id="vista"></main>
+</div>
+
+<!-- Finestra modale -->
+<dialog id="modale"><div id="modale-corpo"></div></dialog>
+<div id="avviso" class="avviso" hidden></div>
+
+<script src="vendor/js-yaml.min.js"></script>
+<script src="vendor/nacl-fast.min.js"></script>
+<script src="vendor/blake2b.js"></script>
+<script src="vendor/sealbox.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
