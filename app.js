@@ -106,8 +106,10 @@ async function caricaPagina(slug) {
   S.slug = p.slug; S.acc = p.dati; S.accSha = p.sha;
   try { localStorage.setItem('sm-pagina', p.slug); } catch {}
   const pp = percorsi(p);
-  const [cal, st, gr, an] = await Promise.all([
-    leggiFile(pp.calendario), leggiFile(pp.stato), leggiFile(`account/${p.slug}/grafiche.json`), leggiGrande(`account/${p.slug}/anteprime.json`)]);
+  const [cal, st, gr, an, ve] = await Promise.all([
+    leggiFile(pp.calendario), leggiFile(pp.stato), leggiFile(`account/${p.slug}/grafiche.json`), leggiGrande(`account/${p.slug}/anteprime.json`),
+    leggiFile(`account/${p.slug}/verifica.json`)]);
+  S.verifica = ve.testo ? JSON.parse(ve.testo) : null;
   const testo = cal.testo || 'fuso_orario: Europe/Rome\ncontenuti: []\n';
   const i = testo.search(/^contenuti:/m);
   const testa = (i > 0 ? testo.slice(0, i) : '').split('\n').filter(l => l.startsWith('#') || !l.trim()).join('\n').trim();
@@ -139,59 +141,78 @@ function statoVoce(v) {
   const st = S.stato[v.id] || {};
   const pf = v.piattaforme || ['instagram', 'facebook'];
   const res = pf.map(p => ({p, s: st[p]?.stato, e: st[p]?.errore}));
-  if (res.every(r => r.s === 'ok')) return {cls: 'st-ok', txt: '✓ pubblicato'};
-  if (res.some(r => r.s === 'errore' || r.s === 'bloccato')) return {cls: 'st-errore', txt: '✕ errore', err: res.filter(r => r.e).map(r => `${r.p}: ${r.e}`).join(' · ')};
-  if (res.some(r => r.s === 'ok')) return {cls: 'st-errore', txt: '◐ in parte'};
-  if (v.quando < adessoStr()) return {cls: 'st-errore', txt: 'non uscito'};
-  return {cls: 'st-attesa', txt: 'programmato'};
+  if (res.every(r => r.s === 'ok')) return {cls: 'st-ok', txt: 'Pubblicato'};
+  if (res.some(r => r.s === 'errore' || r.s === 'bloccato')) return {cls: 'st-errore', txt: 'Errore', err: res.filter(r => r.e).map(r => `${r.p}: ${r.e}`).join(' · ')};
+  if (res.some(r => r.s === 'ok')) return {cls: 'st-errore', txt: 'In parte'};
+  if (v.quando < adessoStr()) return {cls: 'st-errore', txt: 'Non uscito'};
+  return {cls: 'st-attesa', txt: 'Programmato'};
 }
 
 // ------------------------------------------------------------------ viste
 const VISTE = {};
 
+const icona = n => `<svg class="ico"><use href="#i-${n}"/></svg>`;
+const badgeStato = st => `<span class="badge ${st.cls === 'st-ok' ? 'ok' : st.cls === 'st-errore' ? 'ko' : ''}" title="${esc(st.err || '')}">${st.txt}</span>`;
+function intesta(titolo, sotto = '', azioni = '') {
+  return `<div class="intesta"><div><h1>${titolo}</h1>${sotto ? `<div class="sotto">${sotto}</div>` : ''}</div>${azioni ? `<div class="riga-btn" style="margin:0">${azioni}</div>` : ''}</div>`;
+}
+function sottoPagina() {
+  const v = S.verifica;
+  if (!v) return '<span class="badge warn">Collegamenti da verificare</span>';
+  const quando = new Date(v.quando).toLocaleString('it-IT', {dateStyle: 'short', timeStyle: 'short'});
+  return `${v.instagram ? `<span>@${esc(v.instagram)}</span>` : ''}${v.pagina ? `<span>· ${esc(v.pagina)}</span>` : ''}
+    <span class="badge ${v.ok ? 'ok' : 'ko'}" title="Verificato il ${esc(quando)}">${v.ok ? 'Collegata' : 'Da sistemare'}</span>
+    ${S.acc.attivo === false ? '<span class="badge">Pagina spenta</span>' : ''}`;
+}
+
 VISTE.panoramica = async el => {
   const ora = adessoStr(), voci = S.cal.voci.slice().sort((a, b) => a.quando.localeCompare(b.quando));
-  const prossimi = voci.filter(v => v.quando >= ora).slice(0, 6);
+  const prossimi = voci.filter(v => v.quando >= ora).slice(0, 7);
   const diOggi = voci.filter(v => v.quando.startsWith(oggi()));
   const errori = voci.filter(v => v.quando <= ora && v.quando >= isoMenoGiorni(3) && statoVoce(v).cls === 'st-errore');
   const futuri = voci.filter(v => v.quando >= ora);
+  const ultimo = futuri[futuri.length - 1];
   el.innerHTML = `
-    <h1>${esc(S.acc.nome || S.slug)}</h1>
-    <div class="numeri">
-      <div class="numero"><b>${diOggi.filter(v => statoVoce(v).cls === 'st-ok').length}/${diOggi.length}</b><span>usciti oggi</span></div>
-      <div class="numero"><b>${futuri.length}</b><span>in programma</span></div>
-      <div class="numero"><b>${futuri.length ? esc(futuri[futuri.length - 1].quando.slice(8, 10) + '/' + futuri[futuri.length - 1].quando.slice(5, 7)) : '—'}</b><span>calendario coperto fino al</span></div>
-      <div class="numero"><b>${S.grafiche.length}</b><span>grafiche disponibili</span></div>
+    ${intesta(esc(S.acc.nome || S.slug), sottoPagina(), `<button class="btn primario" id="pn-nuovo">${icona('plus')}Nuovo contenuto</button>`)}
+    <div class="kpi">
+      <div class="card"><span>Usciti oggi</span><b>${diOggi.filter(v => statoVoce(v).cls === 'st-ok').length}<small class="mute" style="font-size:15px;font-weight:500"> / ${diOggi.length}</small></b></div>
+      <div class="card"><span>In programma</span><b>${futuri.length}</b></div>
+      <div class="card"><span>Calendario fino al</span><b>${ultimo ? esc(ultimo.quando.slice(8, 10) + '/' + ultimo.quando.slice(5, 7)) : '—'}</b></div>
+      <div class="card"><span>Grafiche</span><b>${S.grafiche.length}</b></div>
     </div>
-    <div class="eroe">
-      <div class="pannello">
-        <h3>Prossime uscite</h3>
-        <div id="pr-elenco">${prossimi.map(rigaVoce).join('') || '<p class="mute">Niente in programma. Aggiungi contenuti dal Calendario.</p>'}</div>
+    ${errori.length ? `<div class="card" style="margin-bottom:20px"><div class="card-testa"><h3>Da controllare</h3><span class="badge ko">${errori.length}</span></div><div class="lista">${errori.slice(0, 8).map(rigaVoce).join('')}</div></div>` : ''}
+    <div class="griglia2">
+      <div class="card">
+        <div class="card-testa"><h3>Prossime uscite</h3><button class="btn fantasma piccolo" id="pn-cal">Apri calendario</button></div>
+        <div class="lista">${prossimi.map(rigaVoce).join('') || '<div class="vuoto">Niente in programma. Aggiungi contenuti dal Calendario.</div>'}</div>
       </div>
-      <div class="pannello">
-        <h3>Controlli</h3>
-        <div class="interruttore"><div><b>Pubblicazione automatica</b><div class="piccolo-t">Interruttore generale, vale per tutte le pagine</div></div>
-          <label class="sw"><input type="checkbox" id="sw-globale"><span></span></label></div>
-        <div class="interruttore"><div><b>Questa pagina attiva</b><div class="piccolo-t">Spenta = il timer non pubblica per ${esc(S.acc.nome || S.slug)}</div></div>
-          <label class="sw"><input type="checkbox" id="sw-pagina" ${S.acc.attivo !== false ? 'checked' : ''}><span></span></label></div>
-        <div class="riga-btn">
-          <button class="btn piccolo" data-run="check">Controlla collegamenti</button>
-          <button class="btn piccolo" data-run="pubblica">Pubblica ora i contenuti in ritardo</button>
-          <button class="btn piccolo" data-run="drive">Aggiorna grafiche da Drive</button>
+      <div class="colonna">
+        <div class="card">
+          <h3>Pubblicazione</h3>
+          <div class="interruttore"><div><b>Automatica</b><div class="piccolo-t">Interruttore generale per tutte le pagine</div></div>
+            <label class="sw"><input type="checkbox" id="sw-globale" aria-label="Pubblicazione automatica"><span></span></label></div>
+          <div class="interruttore"><div><b>Questa pagina</b><div class="piccolo-t">Spenta: niente esce per ${esc(S.acc.nome || S.slug)}</div></div>
+            <label class="sw"><input type="checkbox" id="sw-pagina" aria-label="Pagina attiva" ${S.acc.attivo !== false ? 'checked' : ''}><span></span></label></div>
+          <div class="riga-btn">
+            <button class="btn piccolo" data-run="pubblica">Recupera contenuti in ritardo</button>
+            <button class="btn piccolo" data-run="drive">Aggiorna grafiche</button>
+          </div>
         </div>
-        <h3 style="margin-top:22px">Ultime esecuzioni</h3>
-        <div id="esecuzioni" class="piccolo-t">Carico…</div>
+        <div class="card" id="box-verifica"></div>
+        <div class="card"><h3>Ultime esecuzioni</h3><div id="esecuzioni" class="piccolo-t">Carico…</div></div>
       </div>
-    </div>
-    ${errori.length ? `<div class="pannello" style="margin-top:16px"><h3 class="errore">Da controllare</h3>${errori.slice(0, 8).map(rigaVoce).join('')}</div>` : ''}`;
+    </div>`;
   collegaVoci(el);
+  $('#pn-nuovo').onclick = () => editor(null);
+  $('#pn-cal').onclick = () => vai('calendario');
+  boxVerifica($('#box-verifica'));
   leggiVariabile('PUBBLICAZIONE_ATTIVA').then(v => $('#sw-globale').checked = v === 'si').catch(() => {});
   $('#sw-globale').onchange = async e => {
     try { await scriviVariabile('PUBBLICAZIONE_ATTIVA', e.target.checked ? 'si' : 'no'); avviso(e.target.checked ? 'Pubblicazione automatica accesa' : 'Pubblicazione automatica spenta'); }
     catch (x) { e.target.checked = !e.target.checked; avviso('Non riuscito: ' + x.message, true); }
   };
   $('#sw-pagina').onchange = async e => {
-    try { await salvaAccount({...S.acc, attivo: e.target.checked}, `${e.target.checked ? 'Attiva' : 'Disattiva'} ${S.slug}`); avviso('Salvato'); }
+    try { await salvaAccount({...S.acc, attivo: e.target.checked}, `${e.target.checked ? 'Attiva' : 'Disattiva'} ${S.slug}`); avviso(e.target.checked ? 'Pagina accesa' : 'Pagina spenta'); }
     catch (x) { e.target.checked = !e.target.checked; avviso('Non riuscito: ' + x.message, true); }
   };
   $$('[data-run]', el).forEach(b => b.onclick = async () => {
@@ -202,14 +223,57 @@ VISTE.panoramica = async el => {
   });
   esecuzioni();
 };
+
+// ---- stato dei collegamenti (verifica.json scritta dal motore)
+function elencoControlli(v, inCorso) {
+  if (!v) return `<p class="piccolo-t">Nessuna verifica ancora fatta per questa pagina.</p>`;
+  return `<ul class="controlli">${v.controlli.map(c => `<li class="${c.ok ? 'ok' : 'ko'}"><span class="esito">${c.ok ? '✓' : '!'}</span>
+    <div><b>${esc(c.nome)}</b><div>${esc(c.dettaglio)}</div></div></li>`).join('')}</ul>
+    <p class="piccolo-t" style="margin:10px 0 0">${inCorso ? '' : 'Ultima verifica: ' + esc(new Date(v.quando).toLocaleString('it-IT', {dateStyle: 'short', timeStyle: 'short'}))}</p>`;
+}
+function boxVerifica(box) {
+  box.innerHTML = `<div class="card-testa"><h3>Collegamenti</h3><button class="btn piccolo" id="vf-avvia">Verifica ora</button></div><div id="vf-corpo">${elencoControlli(S.verifica)}</div>`;
+  $('#vf-avvia', box).onclick = async e => {
+    e.target.disabled = true;
+    const ok = await verificaPagina(S.slug, $('#vf-corpo', box));
+    e.target.disabled = false;
+    if (ok !== null) { const h = $('.intesta .sotto'); if (h) h.innerHTML = sottoPagina(); }
+  };
+}
+/* Avvia la verifica completa sul motore e aspetta il risultato (fino a ~6 minuti).
+   Ritorna true/false, oppure null se il risultato non è arrivato in tempo. */
+async function verificaPagina(slug, box) {
+  const inizio = new Date(Date.now() - 60e3).toISOString();
+  const attesa = msg => box.innerHTML = `<ul class="controlli"><li class="attesa"><span class="esito"><span class="gira"></span></span><div><b>${msg}</b><div>Il motore controlla Meta, Drive, calendario e notifiche. Di solito ci vogliono 1-3 minuti.</div></div></li></ul>`;
+  attesa('Verifica avviata…');
+  try { await avvia('verifica', {pagina: slug}); } catch (x) { box.innerHTML = `<p class="errore">Non riuscito: ${esc(x.message)}</p>`; return null; }
+  for (let i = 0; i < 36; i++) {
+    await new Promise(r => setTimeout(r, 10000));
+    if (i === 3) attesa('Verifica in corso…');
+    const f = await leggiFile(`account/${slug}/verifica.json`).catch(() => ({testo: null}));
+    const v = f.testo ? JSON.parse(f.testo) : null;
+    if (v && new Date(v.quando) >= new Date(inizio)) {
+      if (slug === S.slug) {
+        S.verifica = v;
+        if (v.page_id && !S.acc.page_id) await salvaAccount({...S.acc, page_id: v.page_id}, `Dashboard: ID Pagina ${slug}`).catch(() => {});
+      }
+      box.innerHTML = elencoControlli(v);
+      return v.ok;
+    }
+  }
+  box.innerHTML = `<p class="nota warn">Il risultato non è ancora arrivato: il motore potrebbe essere occupato con una pubblicazione. Riprova tra qualche minuto con “Verifica ora”.</p>`;
+  return null;
+}
+
 function isoMenoGiorni(n) { const d = new Date(Date.now() - n * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} 00:00`; }
 async function esecuzioni() {
   const box = $('#esecuzioni'); if (!box) return;
   try {
-    const r = await gh(`/actions/workflows/${WORKFLOW}/runs?per_page=8`);
+    const r = await gh(`/actions/workflows/${WORKFLOW}/runs?per_page=6`);
     box.innerHTML = `<table class="tab">${r.workflow_runs.map(w => {
-      const t = new Date(w.created_at); const esito = w.status !== 'completed' ? '⏳ in corso' : w.conclusion === 'success' ? '✓ ok' : '✕ ' + w.conclusion;
-      return `<tr><td>${t.toLocaleDateString('it-IT', {day: '2-digit', month: '2-digit'})} ${t.toLocaleTimeString('it-IT', {hour: '2-digit', minute: '2-digit'})}</td><td>${esc(w.event === 'schedule' ? 'timer' : 'avvio')}</td><td class="${w.conclusion === 'success' ? 'st-ok' : w.status === 'completed' ? 'st-errore' : ''}">${esito}</td><td><a href="${esc(w.html_url)}" target="_blank" rel="noopener">dettagli</a></td></tr>`;
+      const t = new Date(w.created_at);
+      const b = w.status !== 'completed' ? '<span class="badge warn">In corso</span>' : w.conclusion === 'success' ? '<span class="badge ok">Ok</span>' : `<span class="badge ko">${esc(w.conclusion === 'failure' ? 'Errore' : w.conclusion)}</span>`;
+      return `<tr><td>${t.toLocaleDateString('it-IT', {day: '2-digit', month: '2-digit'})} ${t.toLocaleTimeString('it-IT', {hour: '2-digit', minute: '2-digit'})}</td><td class="mute">${esc(w.event === 'schedule' ? 'Timer' : 'Avvio')}</td><td>${b}</td><td><a href="${esc(w.html_url)}" target="_blank" rel="noopener">Dettagli</a></td></tr>`;
     }).join('')}</table>`;
   } catch (e) { box.textContent = 'Non disponibili: ' + e.message; }
 }
@@ -217,12 +281,13 @@ async function esecuzioni() {
 function rigaVoce(v) {
   const f = [].concat(v.file || []), st = statoVoce(v), img = f[0] && anteprima(f[0]);
   const passata = v.quando < adessoStr();
+  const video = f.length && (f[0].endsWith('.mp4') || (S.grafiche.find(g => g.id === f[0]) || {}).tipo === 'video');
   return `<div class="voce ${passata ? 'passata' : ''}" data-id="${esc(v.id)}">
     <div class="ora">${esc(v.quando.slice(11, 16))}</div>
-    ${img ? `<img class="mini" src="${esc(img)}" alt="" loading="lazy">` : `<div class="mini vuota">${f.length ? (f[0].endsWith('.mp4') || (S.grafiche.find(g => g.id === f[0]) || {}).tipo === 'video' ? 'video' : '—') : '—'}</div>`}
+    ${img ? `<img class="mini" src="${esc(img)}" alt="" loading="lazy">` : `<div class="mini vuota">${video ? 'video' : '—'}</div>`}
     <div><div class="tit">${esc(v.etichetta || nomeFile(f[0] || '') || v.id)}</div>
-      <div class="sotto"><span class="pill t-${esc(v.tipo)}">${esc(TIPI[v.tipo] || v.tipo)}</span>${f.length > 1 ? `<span>${f.length} slide</span>` : ''}
-      <span class="${st.cls}" title="${esc(st.err || '')}">${st.txt}</span>${v.quando.slice(0, 10) !== oggi() ? `<span>${esc(v.quando.slice(8, 10))}/${esc(v.quando.slice(5, 7))}</span>` : ''}</div></div>
+      <div class="sotto"><span class="tipo t-${esc(v.tipo)}">${esc(TIPI[v.tipo] || v.tipo)}</span>${f.length > 1 ? `<span>${f.length} slide</span>` : ''}
+      ${badgeStato(st)}${v.quando.slice(0, 10) !== oggi() ? `<span>${esc(v.quando.slice(8, 10))}/${esc(v.quando.slice(5, 7))}</span>` : ''}${v.link || v.musica ? '<span title="Promemoria link/musica nella notifica">🔔</span>' : ''}</div></div>
     <div class="azioni">
       <button class="btn piccolo" data-az="modifica">Modifica</button>
       ${st.cls !== 'st-ok' ? '<button class="btn piccolo fantasma" data-az="ora" title="Pubblica subito">Pubblica ora</button>' : ''}
@@ -246,17 +311,14 @@ VISTE.calendario = async el => {
   const gruppi = {}; voci.forEach(v => (gruppi[v.quando.slice(0, 10)] ||= []).push(v));
   const orari = [...new Set(S.cal.voci.filter(v => v.quando >= ora).map(v => v.quando.slice(11, 16)))].sort();
   el.innerHTML = `
-    <h1>Calendario</h1>
-    <div class="riga-btn" style="margin-top:0">
-      <button class="btn primario" id="cal-nuovo">+ Nuovo contenuto</button>
-      <button class="btn" id="cal-orari">Cambia un orario in blocco</button>
-      <label class="check" style="margin:0 0 0 auto"><input type="checkbox" id="cal-passati" ${S.mostraPassati ? 'checked' : ''}> Mostra passati</label>
-    </div>
-    ${Object.entries(gruppi).map(([g, vv]) => `<div class="giorno">${esc(etichettaGiorno(g))} · ${vv.length} contenuti</div>${vv.map(rigaVoce).join('')}`).join('') || '<p class="mute" style="margin-top:20px">Nessun contenuto in programma.</p>'}`;
+    ${intesta('Calendario', `${S.cal.voci.filter(v => v.quando >= ora).length} contenuti in programma`,
+      `<button class="btn" id="cal-orari">Cambia un orario in blocco</button><button class="btn primario" id="cal-nuovo">${icona('plus')}Nuovo contenuto</button>`)}
+    <label class="check" style="margin:0"><input type="checkbox" id="cal-passati" ${S.mostraPassati ? 'checked' : ''}> Mostra anche i giorni passati</label>
+    ${Object.entries(gruppi).map(([g, vv]) => `<div class="giorno">${esc(etichettaGiorno(g))}<span>${vv.length} contenuti</span></div><div class="lista">${vv.map(rigaVoce).join('')}</div>`).join('') || '<div class="lista" style="margin-top:20px"><div class="vuoto">Nessun contenuto in programma. Premi “Nuovo contenuto” per iniziare.</div></div>'}`;
   collegaVoci(el);
   $('#cal-nuovo').onclick = () => editor(null);
   $('#cal-passati').onchange = e => { S.mostraPassati = e.target.checked; mostra(); };
-  $('#cal-orari').onclick = () => orariInBlocco(orari);
+  $('#cal-orari').onclick = () => orari.length ? orariInBlocco(orari) : avviso('Nessun contenuto futuro da spostare', true);
 };
 
 function orariInBlocco(orari) {
@@ -311,11 +373,12 @@ function editor(v, preset) {
     <div class="riga-btn" style="margin-top:8px"><button class="btn piccolo" id="ed-scegli">Scegli dalle grafiche</button></div>
     <label id="ed-l-testo">Testo del post<textarea id="ed-testo">${esc(d.testo || '')}</textarea></label>
     <div class="due">
-      <label>Link (storie con sticker)<input id="ed-link" value="${esc(d.link || '')}" placeholder="https://…"></label>
+      <label>Link da aggiungere<input id="ed-link" value="${esc(d.link || '')}" placeholder="https://…"></label>
       <label>Musica<input id="ed-musica" value="${esc(d.musica || '')}" placeholder="es. tendenza, house…"></label>
     </div>
+    <p class="aiuto-campo">Storie: Instagram non permette sticker e musica in automatico. Link e musica ti arrivano nella notifica appena la storia esce, e li aggiungi tu con “Modifica” su Instagram entro 15 minuti. Nei reel la musica viene scelta in automatico.</p>
     <label>Nome nel calendario (facoltativo)<input id="ed-etichetta" value="${esc(d.etichetta || '')}" placeholder="es. Offerta Capodanno"></label>
-    <p class="piccolo-t">Post e storie: 1 grafica · Carosello: da 2 a 10 · Reel: 1 video · “Storia a mano”: arriva come notifica su ntfy e la pubblichi tu con sticker e musica.</p>
+    <p class="aiuto-campo">Post e storie: 1 grafica · Carosello: da 2 a 10 · Reel: 1 video · “Storia a mano”: non esce da sola, ti arriva la grafica su ntfy e la pubblichi tu.</p>
     <p id="ed-err" class="errore" hidden></p>
     <div class="riga-btn">
       <button class="btn primario" id="ed-salva">Salva</button>
@@ -384,7 +447,7 @@ function controlliGrafiche() {
 function cardGrafica(f, sel, u) {
   const a = anteprima(f.id);
   return `<button type="button" class="card-g ${sel ? 'sel' : ''}" data-g="${esc(f.id)}">${a ? `<img src="${esc(a)}" alt="" loading="lazy">` : `<span class="vuota">${f.tipo}</span>`}
-    <div>${esc(f.nome)}<br><span class="mute">${esc(f.percorso.slice(0, -1) || 'cartella principale')}</span>${u.has(f.id) ? '<br><span class="usata">nel calendario</span>' : ''}</div></button>`;
+    <div><b>${esc(f.nome)}</b><span class="mute">${esc(f.percorso.slice(0, -1) || 'cartella principale')}</span>${u.has(f.id) ? '<br><span class="usata">Nel calendario</span>' : ''}</div></button>`;
 }
 function scegliGrafiche(iniziali, fatto) {
   const sel = [...iniziali];
@@ -393,7 +456,7 @@ function scegliGrafiche(iniziali, fatto) {
   const u = usati();
   const disegna = () => {
     const lista = filtroGrafiche($('#gf-q').value, $('#gf-t').value, $('#gf-u').value === 'non' ? 'non' : $('#gf-u').value, $('#gf-c').value);
-    $('#gs-griglia').innerHTML = lista.slice(0, 300).map(f => cardGrafica(f, sel.includes(f.id), u)).join('') || '<p class="mute">Nessuna grafica. Aggiornale da Drive nella Panoramica.</p>';
+    $('#gs-griglia').innerHTML = lista.slice(0, 300).map(f => cardGrafica(f, sel.includes(f.id), u)).join('') || '<p class="mute">Nessuna grafica. Premi “Aggiorna da Drive” nella scheda Grafiche.</p>';
     $('#gs-n').textContent = sel.length;
     $$('[data-g]', $('#gs-griglia')).forEach(b => b.onclick = () => { const i = sel.indexOf(b.dataset.g); i < 0 ? sel.push(b.dataset.g) : sel.splice(i, 1); disegna(); });
   };
@@ -403,9 +466,8 @@ function scegliGrafiche(iniziali, fatto) {
 }
 
 VISTE.grafiche = async el => {
-  el.innerHTML = `<h1>Grafiche</h1>
-    <p class="mute">${S.grafiche.length} file dalla cartella Drive${S.acc.grafiche_repo ? ' e dal repository' : ''}. ${S.graficheAgg ? 'Elenco aggiornato il ' + new Date(S.graficheAgg).toLocaleString('it-IT', {dateStyle: 'short', timeStyle: 'short'}) + '.' : ''} Le nuove grafiche caricate su Drive compaiono da sole entro qualche ora, o subito con “Aggiorna da Drive”.</p>
-    <div class="riga-btn" style="margin:0 0 10px"><button class="btn" id="gf-agg">Aggiorna da Drive</button></div>
+  el.innerHTML = `${intesta('Grafiche', `${S.grafiche.length} file${S.graficheAgg ? ' · aggiornate il ' + esc(new Date(S.graficheAgg).toLocaleString('it-IT', {dateStyle: 'short', timeStyle: 'short'})) : ''}`, '<button class="btn" id="gf-agg">Aggiorna da Drive</button>')}
+    <p class="piccolo-t" style="margin-top:-12px">Le grafiche nuove caricate su Drive compaiono da sole entro qualche ora. Tocca una grafica per programmarla.</p>
     ${controlliGrafiche()}<div class="griglia" id="gf-griglia"></div>`;
   const u = usati();
   const disegna = () => {
@@ -421,35 +483,83 @@ VISTE.grafiche = async el => {
   $('#gf-agg').onclick = async e => { e.target.disabled = true; try { await avvia('drive'); avviso('Avviato: tra 1-3 minuti ricarica la pagina'); } catch (x) { avviso(x.message, true); } };
 };
 
+// ------------------------------------------------------------------ chiave Meta (controllo dal browser)
+const PERMESSI = ['instagram_basic', 'instagram_content_publish', 'pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'business_management'];
+/* Interroga direttamente Meta con la chiave incollata: quali Pagine e Instagram vede e con quali permessi.
+   Ritorna {pagine:[{id,nome,ig,igId}], mancanti:[...]} oppure {nonVerificabile:true} se il browser non raggiunge Meta. */
+async function controllaChiaveMeta(token) {
+  const g = async (path, q = '') => {
+    const r = await fetch(`https://graph.facebook.com/v25.0/${path}?${q}${q ? '&' : ''}access_token=${encodeURIComponent(token)}`);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) {
+      const er = j.error || {};
+      throw new Error(er.code === 190 ? 'Chiave non valida, scaduta o copiata male. Generane una nuova e incollala tutta.' : (er.message || `errore ${r.status}`));
+    }
+    return j;
+  };
+  let acc;
+  try { acc = await g('me/accounts', 'fields=id,name,instagram_business_account{id,username}&limit=100'); }
+  catch (e) { if (e.name === 'TypeError') return {nonVerificabile: true}; throw e; }
+  let mancanti = null;
+  try {
+    const p = await g('me/permissions');
+    const dati = new Set((p.data || []).filter(x => x.status === 'granted').map(x => x.permission));
+    mancanti = PERMESSI.filter(x => !dati.has(x));
+  } catch {}
+  return {pagine: (acc.data || []).map(p => ({id: p.id, nome: p.name, ig: p.instagram_business_account?.username || '', igId: p.instagram_business_account?.id || ''})), mancanti};
+}
+const giaGestita = pageId => S.pagine.find(p => p.slug !== S.slug && (String(p.dati.page_id || '') === String(pageId)));
+function sceltaPagine(pagine, scelta, nome = 'pg') {
+  return `<div class="scelta-pagina">${pagine.map(p => {
+    const altra = S.pagine.find(x => String(x.dati.page_id || '') === p.id);
+    return `<label><input type="radio" name="${nome}" value="${esc(p.id)}" ${!p.ig ? 'disabled' : ''} ${p.id === scelta ? 'checked' : ''}>
+      <span><b>${esc(p.nome)}</b><small>${p.ig ? 'Instagram @' + esc(p.ig) : 'Instagram non collegato a questa Pagina'}${altra ? ' · già usata da ' + esc(altra.dati.nome || altra.slug) : ''}</small></span></label>`;
+  }).join('')}</div>`;
+}
+function esitoChiave(r) {
+  if (r.nonVerificabile) return '<p class="nota warn">Non riesco a controllare la chiave da questo browser. Nessun problema: la controlla il motore subito dopo.</p>';
+  let h = '';
+  if (!r.pagine.length) h += '<p class="nota ko">La chiave è valida ma non vede nessuna Pagina. In Business Suite → Utenti di sistema → Assegna risorse, dai all\'utente di sistema la Pagina e l\'Instagram con controllo completo, poi genera una nuova chiave.</p>';
+  else if (!r.pagine.some(p => p.ig)) h += '<p class="nota ko">Nessuna delle Pagine viste ha un Instagram collegato. Collega l\'Instagram alla Pagina (Pagina → Impostazioni → Account collegati) e riprova.</p>';
+  if (r.mancanti?.length) h += `<p class="nota ko">Mancano dei permessi: ${r.mancanti.map(x => `<code>${x}</code>`).join(' ')}. Rigenera la chiave spuntandoli tutti.</p>`;
+  return h;
+}
+
+// ------------------------------------------------------------------ impostazioni
 VISTE.impostazioni = async el => {
   const pp = percorsi(S.pagine.find(p => p.slug === S.slug));
   const cfgF = await leggiFile(pp.config); const cfg = cfgF.testo ? jsyaml.load(cfgF.testo) || {} : {};
   const n = cfg.notifiche || {};
   const segreti = await elencoSegreti();
   const tok = S.acc.token_secret || `META_TOKEN_${S.slug.toUpperCase().replace(/-/g, '_')}`;
-  el.innerHTML = `<h1>Impostazioni · ${esc(S.acc.nome || S.slug)}</h1>
-    <div class="eroe">
-      <form class="pannello" id="im-form">
+  const salvato = segreti.includes(tok), google = segreti.includes('GOOGLE_SERVICE_ACCOUNT');
+  el.innerHTML = `${intesta('Impostazioni', esc(S.acc.nome || S.slug))}
+    <div class="griglia2">
+      <form class="card" id="im-form">
         <h3>Pagina</h3>
         <label>Nome<input id="im-nome" value="${esc(S.acc.nome || '')}" required></label>
-        <label>Cartella Drive delle grafiche (link o ID)<input id="im-drive" value="${esc(S.acc.drive_cartella || '')}"></label>
-        <p class="piccolo-t">La cartella va condivisa come Visualizzatore con <span class="codice">${esc(S.motore.drive_email || "l'account di servizio Google")}</span></p>
-        <label>ID Pagina Facebook (facoltativo)<input id="im-page" value="${esc(S.acc.page_id || '')}" placeholder="serve solo se il token vede più Pagine"></label>
-        <h3 style="margin-top:22px">Notifiche (app ntfy)</h3>
-        <label>Canale ntfy<input id="im-ntfy" value="${esc(n.canale || '')}" placeholder="es. ${esc(S.slug)}-${casuale(4)}"></label>
-        <label class="check"><input type="checkbox" id="im-storie" ${n.storie_pubblicate !== false ? 'checked' : ''}> Avvisami appena esce una storia (per aggiungere musica o link)</label>
-        <div class="riga-btn"><button class="btn primario" type="submit">Salva impostazioni</button></div>
+        <label>Cartella Drive delle grafiche<input id="im-drive" value="${esc(S.acc.drive_cartella || '')}" placeholder="link della cartella o ID"></label>
+        <p class="aiuto-campo">Condividila come Visualizzatore con <span class="codice">${esc(S.motore.drive_email || "l'account di servizio Google")}</span></p>
+        <label>ID Pagina Facebook<input id="im-page" value="${esc(S.acc.page_id || '')}" placeholder="si compila da solo quando salvi la chiave"></label>
+        <h3 style="margin-top:26px">Notifiche sul telefono (app ntfy)</h3>
+        <label>Canale<input id="im-ntfy" value="${esc(n.canale || '')}" placeholder="es. ${esc(S.slug)}-${casuale(4)}"></label>
+        <label class="check" style="margin-top:12px"><input type="checkbox" id="im-storie" ${n.storie_pubblicate !== false ? 'checked' : ''}> Avvisami appena esce una storia, per aggiungere link o musica</label>
+        <div class="riga-btn"><button class="btn primario" type="submit">Salva</button></div>
       </form>
-      <div class="pannello">
-        <h3>Chiavi</h3>
-        <p class="piccolo-t">Le chiavi vengono cifrate nel browser e salvate su GitHub: nessuno, nemmeno tu, può più rileggerle. Per cambiarle basta salvarne una nuova.</p>
-        <label>Token Meta di questa pagina <span class="${segreti.includes(tok) ? 'st-ok' : 'st-errore'}">${segreti.includes(tok) ? '✓ salvato' : '✕ mancante'}</span>
-          <input id="im-token" type="password" autocomplete="off" placeholder="EAA… (lascia vuoto per non cambiarlo)"></label>
-        <div class="riga-btn"><button class="btn" id="im-salva-token" type="button">Salva token Meta</button></div>
-        <label style="margin-top:20px">Account di servizio Google (comune a tutte le pagine) <span class="${segreti.includes('GOOGLE_SERVICE_ACCOUNT') ? 'st-ok' : 'st-errore'}">${segreti.includes('GOOGLE_SERVICE_ACCOUNT') ? '✓ salvato' : '✕ mancante'}</span>
-          <textarea id="im-google" placeholder="Incolla qui tutto il file JSON solo se devi sostituirlo" style="min-height:80px"></textarea></label>
-        <div class="riga-btn"><button class="btn" id="im-salva-google" type="button">Salva account Google</button></div>
-        <p class="piccolo-t" style="margin-top:16px">Nome del secret per il token: <span class="codice">${esc(tok)}</span></p>
+      <div class="colonna">
+        <div class="card">
+          <div class="card-testa"><h3>Chiave Meta</h3><span class="badge ${salvato ? 'ok' : 'ko'}">${salvato ? 'Salvata' : 'Mancante'}</span></div>
+          <p class="piccolo-t">Viene cifrata nel browser e salvata su GitHub: nessuno può più rileggerla. Per cambiarla incollane una nuova.</p>
+          <label>Nuova chiave<input id="im-token" type="password" autocomplete="off" placeholder="EAA…"></label>
+          <div id="im-esito"></div>
+          <div class="riga-btn"><button class="btn" id="im-salva-token" type="button">Controlla e salva</button></div>
+        </div>
+        <div class="card">
+          <div class="card-testa"><h3>Account Google</h3><span class="badge ${google ? 'ok' : 'ko'}">${google ? 'Salvato' : 'Mancante'}</span></div>
+          <p class="piccolo-t">Comune a tutte le pagine: legge le cartelle Drive. Sostituiscilo solo se cambi account di servizio.</p>
+          <label>File JSON dell'account di servizio<textarea id="im-google" placeholder="Incolla qui tutto il contenuto del file .json" style="min-height:80px"></textarea></label>
+          <div class="riga-btn"><button class="btn" id="im-salva-google" type="button">Sostituisci</button></div>
+        </div>
       </div>
     </div>`;
   $('#im-form').onsubmit = async e => {
@@ -463,15 +573,37 @@ VISTE.impostazioni = async el => {
     b.disabled = false;
   };
   $('#im-salva-token').onclick = async e => {
-    const v = $('#im-token').value.trim(); if (!v) return avviso('Incolla il token', true);
-    e.target.disabled = true;
-    try { await salvaSegreto(tok, v); if (!S.acc.token_secret) await salvaAccount({...S.acc, token_secret: tok}, `Dashboard: token ${S.slug}`); $('#im-token').value = ''; avviso('Token salvato. Ora prova “Controlla collegamenti” nella Panoramica.'); mostra(); }
-    catch (x) { avviso('Non riuscito: ' + x.message, true); }
+    const v = $('#im-token').value.trim(); if (!v) return avviso('Incolla la chiave', true);
+    e.target.disabled = true; const esito = $('#im-esito');
+    try {
+      esito.innerHTML = '<p class="piccolo-t"><span class="gira"></span> Controllo la chiave con Meta…</p>';
+      const r = await controllaChiaveMeta(v);
+      esito.innerHTML = esitoChiave(r);
+      let pageId = S.acc.page_id || '';
+      if (!r.nonVerificabile) {
+        const valide = r.pagine.filter(p => p.ig);
+        if (!valide.length || r.mancanti?.length) { e.target.disabled = false; return; }
+        if (!valide.some(p => p.id === pageId)) {
+          if (valide.length === 1) pageId = valide[0].id;
+          else {
+            esito.innerHTML += `<p class="piccolo-t" style="margin-top:12px">La chiave vede più Pagine: scegli quella di ${esc(S.acc.nome || S.slug)}.</p>${sceltaPagine(r.pagine, '', 'im-pg')}`;
+            await new Promise(ok => $$('input[name=im-pg]', esito).forEach(i => i.onchange = ok));
+            pageId = $('input[name=im-pg]:checked', esito).value;
+          }
+        }
+      }
+      await salvaSegreto(tok, v);
+      if (!S.acc.token_secret || pageId !== (S.acc.page_id || '')) await salvaAccount({...S.acc, token_secret: tok, page_id: pageId}, `Dashboard: chiave ${S.slug}`);
+      $('#im-token').value = '';
+      avviso('Chiave salvata');
+      esito.innerHTML = '<p class="nota ok">Chiave salvata. Faccio una verifica completa…</p><div id="im-vf"></div>';
+      await verificaPagina(S.slug, $('#im-vf'));
+    } catch (x) { esito.innerHTML = `<p class="nota ko">${esc(x.message)}</p>`; }
     e.target.disabled = false;
   };
   $('#im-salva-google').onclick = async e => {
     const v = $('#im-google').value.trim(); try { JSON.parse(v); } catch { return avviso('Non è un file JSON valido', true); }
-    if (!await conferma('Sostituire l\'account di servizio Google?', 'Vale per tutte le pagine. Le cartelle Drive vanno condivise con il nuovo indirizzo.')) return;
+    if (!await conferma('Sostituire l\'account Google?', 'Vale per tutte le pagine. Le cartelle Drive vanno condivise con il nuovo indirizzo.')) return;
     e.target.disabled = true;
     try { await salvaSegreto('GOOGLE_SERVICE_ACCOUNT', v); const em = JSON.parse(v).client_email; if (em) await salvaMotore({...S.motore, drive_email: em}); $('#im-google').value = ''; avviso('Account Google salvato'); }
     catch (x) { avviso('Non riuscito: ' + x.message, true); }
@@ -482,91 +614,184 @@ async function salvaAccount(dati, msg) {
   const testo = '# Pagina gestita dal motore. Si modifica dalla dashboard (scheda Impostazioni).\n' + jsyaml.dump(dati, {lineWidth: -1});
   S.accSha = await scriviFile(`account/${S.slug}/account.yaml`, testo, S.accSha, msg);
   S.acc = dati; const p = S.pagine.find(x => x.slug === S.slug); p.dati = dati; p.sha = S.accSha;
+  riempiSelettore();
 }
 async function salvaMotore(dati) {
   const f = await leggiFile('motore.yaml');
   await scriviFile('motore.yaml', '# Impostazioni comuni a tutte le pagine\n' + jsyaml.dump(dati, {lineWidth: -1}), f.sha, 'Dashboard: impostazioni motore');
   S.motore = dati;
 }
+function copiabile(testo) {
+  return `<div class="copia"><span class="codice">${esc(testo)}</span><button class="btn piccolo" type="button" data-copia="${esc(testo)}">Copia</button></div>`;
+}
+function collegaCopia(el) {
+  $$('[data-copia]', el).forEach(b => b.onclick = async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copia); b.textContent = 'Copiato'; setTimeout(() => b.textContent = 'Copia', 1500); }
+    catch { avviso('Copia non riuscita: selezionalo a mano', true); }
+  });
+}
 
+// ------------------------------------------------------------------ nuova pagina (procedura guidata)
 VISTE.nuova = async el => {
-  const canale = `nuova-${casuale(5)}`;
-  el.innerHTML = `<h1>Nuova pagina social</h1>
-    <p class="mute">Aggiunge una pagina con la stessa pubblicazione automatica di ${esc((S.pagine[0] || {}).dati?.nome || 'Riviera Xperience')}. Prima prepara Instagram, Pagina Facebook e token: i passaggi sono nella <a href="#" id="nv-guida">Guida</a>.</p>
-    <form class="pannello" id="nv-form" style="max-width:720px">
-      <label>Nome della pagina<input id="nv-nome" required placeholder="es. Event Dimension"></label>
-      <label>Nome tecnico (si crea da solo)<input id="nv-slug" required></label>
-      <label>Cartella Drive delle grafiche (link o ID)<input id="nv-drive" placeholder="https://drive.google.com/drive/folders/…"></label>
-      <p class="piccolo-t">Condividi la cartella come Visualizzatore con <span class="codice">${esc(S.motore.drive_email || "l'account di servizio Google")}</span></p>
-      <label>Token Meta della pagina (utente di sistema)<input id="nv-token" type="password" autocomplete="off" placeholder="EAA…"></label>
-      <label>ID Pagina Facebook (facoltativo)<input id="nv-page"></label>
-      <label>Canale ntfy per le notifiche<input id="nv-ntfy" value="${canale}"></label>
-      <label class="check"><input type="checkbox" id="nv-attiva"> Attiva subito la pubblicazione automatica</label>
-      <p id="nv-err" class="errore" hidden></p>
-      <div class="riga-btn"><button class="btn primario" type="submit">Crea pagina</button></div>
-    </form>`;
+  const W = {chiave: null, pageId: '', canale: `pagina-${casuale(5)}`};
+  const email = S.motore.drive_email || "l'account di servizio Google";
+  el.innerHTML = `<div class="procedura">
+    ${intesta('Nuova pagina social', 'Stesse funzioni di ' + esc((S.pagine[0] || {}).dati?.nome || 'Riviera Xperience') + ': post, caroselli, reel, storie e notifiche, dal suo calendario e dalla sua cartella Drive.')}
+    <p class="nota">Prima di iniziare servono un Instagram professionale collegato a una Pagina Facebook e una chiave Meta. Se non li hai ancora, segui la <a href="#" id="nv-guida">Guida</a> (passi 1-3).</p>
+    <form id="nv-form">
+      <div class="passo" id="p1"><span class="num">1</span><div>
+        <h3>Nome</h3><p>Come la vuoi chiamare nella dashboard.</p>
+        <label>Nome della pagina<input id="nv-nome" required placeholder="es. Event Dimension" autocomplete="off"></label>
+        <p class="aiuto-campo">Nome tecnico: <span class="codice" id="nv-slug-v">—</span></p>
+      </div></div>
+      <div class="passo" id="p2"><span class="num">2</span><div>
+        <h3>Chiave Meta</h3><p>La chiave dell'utente di sistema in Business Suite, con la Pagina e l'Instagram assegnati. La controllo subito con Meta.</p>
+        <label>Chiave<input id="nv-token" type="password" autocomplete="off" placeholder="EAA…" required></label>
+        <div class="riga-btn" style="margin-top:10px"><button class="btn" type="button" id="nv-controlla">Controlla chiave</button></div>
+        <div id="nv-esito"></div>
+      </div></div>
+      <div class="passo" id="p3"><span class="num">3</span><div>
+        <h3>Cartella Drive</h3><p>La cartella con le grafiche della pagina (anche con sottocartelle). Condividila come <b>Visualizzatore</b> con questo indirizzo:</p>
+        ${copiabile(email)}
+        <label>Link della cartella<input id="nv-drive" required placeholder="https://drive.google.com/drive/folders/…"></label>
+      </div></div>
+      <div class="passo" id="p4"><span class="num">4</span><div>
+        <h3>Notifiche sul telefono</h3><p>Nell'app <b>ntfy</b> premi + e iscriviti a questo canale: ti avvisa quando esce una storia (per aggiungere link o musica) e se qualcosa va storto.</p>
+        ${copiabile(W.canale)}
+      </div></div>
+      <div class="passo" id="p5"><span class="num">5</span><div>
+        <h3>Crea e verifica</h3><p>Salvo la chiave cifrata, creo calendario e impostazioni e il motore controlla tutto: Meta, Drive, notifiche. Ti arriverà anche una notifica di prova.</p>
+        <label class="check"><input type="checkbox" id="nv-attiva" checked> Accendi la pubblicazione della pagina se i controlli sono tutti ok</label>
+        <p id="nv-err" class="nota ko" hidden></p>
+        <div class="riga-btn"><button class="btn primario" type="submit" id="nv-crea">Crea pagina</button></div>
+      </div></div>
+    </form>
+    <div id="nv-avanzamento" hidden></div></div>`;
+  collegaCopia(el);
   $('#nv-guida').onclick = e => { e.preventDefault(); vai('guida'); };
-  $('#nv-nome').oninput = e => { $('#nv-slug').value = slugify(e.target.value); $('#nv-ntfy').value = `${slugify(e.target.value).slice(0, 20) || 'nuova'}-${canale.split('-').pop()}`; };
-  $('#nv-form').onsubmit = async e => {
-    e.preventDefault(); const b = $('button[type=submit]', e.target);
-    const slug = $('#nv-slug').value.trim(), nome = $('#nv-nome').value.trim();
-    const err = m => { $('#nv-err').textContent = m; $('#nv-err').hidden = false; };
-    if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(slug)) return err('Nome tecnico: solo lettere minuscole, numeri e trattini');
-    if (S.pagine.some(p => p.slug === slug)) return err('Esiste già una pagina con questo nome tecnico');
-    b.disabled = true;
+  const slug = () => slugify($('#nv-nome').value);
+  $('#nv-nome').oninput = () => { $('#nv-slug-v').textContent = slug() || '—'; $('#p1').classList.toggle('fatto', !!slug()); };
+  $('#nv-token').oninput = () => { W.chiave = null; W.pageId = ''; $('#nv-esito').innerHTML = ''; $('#p2').classList.remove('fatto'); };
+  $('#nv-drive').oninput = e => $('#p3').classList.toggle('fatto', !!idDrive(e.target.value));
+  const controlla = async () => {
+    const t = $('#nv-token').value.trim(); if (!t) { avviso('Incolla la chiave', true); return false; }
+    const b = $('#nv-controlla'); b.disabled = true;
+    $('#nv-esito').innerHTML = '<p class="piccolo-t" style="margin-top:12px"><span class="gira"></span> Controllo con Meta…</p>';
     try {
-      const tok = `META_TOKEN_${slug.toUpperCase().replace(/-/g, '_')}`;
-      const acc = {nome, attivo: $('#nv-attiva').checked, token_secret: tok, page_id: $('#nv-page').value.trim(), drive_cartella: idDrive($('#nv-drive').value)};
-      if ($('#nv-token').value.trim()) await salvaSegreto(tok, $('#nv-token').value.trim());
-      await scriviFile(`account/${slug}/account.yaml`, '# Pagina gestita dal motore. Si modifica dalla dashboard (scheda Impostazioni).\n' + jsyaml.dump(acc, {lineWidth: -1}), null, `Dashboard: nuova pagina ${slug}`);
-      await scriviFile(`account/${slug}/config.yaml`, '# Impostazioni della pagina (modificabili dalla dashboard)\n' + jsyaml.dump({notifiche: {server: 'https://ntfy.sh', canale: $('#nv-ntfy').value.trim(), storie_pubblicate: true, minuti_modifica: 15}}, {lineWidth: -1}), null, `Dashboard: notifiche ${slug}`);
-      await scriviFile(`account/${slug}/calendario.yaml`, `# Calendario di ${nome}: si gestisce dalla dashboard (scheda Calendario)\n\nfuso_orario: Europe/Rome\ncontenuti: []\n`, null, `Dashboard: calendario ${slug}`);
-      await scriviFile(`account/${slug}/stato.json`, '{}\n', null, `Dashboard: storico ${slug}`);
-      await caricaPagine(); riempiSelettore(); await caricaPagina(slug); $('#sel-pagina').value = slug;
-      if (acc.drive_cartella) await avvia('drive', {pagina: slug}).catch(() => {});
-      if ($('#nv-token').value.trim()) setTimeout(() => avvia('check', {pagina: slug}).catch(() => {}), 4000);
-      apri(`<h2>Pagina “${esc(nome)}” creata ✓</h2><ol class="passi">
-        <li>Condividi la cartella Drive come <b>Visualizzatore</b> con <span class="codice">${esc(S.motore.drive_email || "l'account di servizio Google")}</span>.</li>
-        <li>Sul telefono, in ntfy, iscriviti al canale <span class="codice">${esc($('#nv-ntfy').value.trim())}</span>.</li>
-        <li>Tra 2-3 minuti guarda “Ultime esecuzioni” nella Panoramica: il controllo deve mostrare la Pagina e l'Instagram giusti.</li>
-        <li>Aggiungi i contenuti dal <b>Calendario</b>, poi accendi la pagina nella Panoramica.</li></ol>
-        <div class="riga-btn"><button class="btn primario" data-chiudi>Vai alla Panoramica</button></div>`);
-      vai('panoramica');
-    } catch (x) { err('Non riuscito: ' + x.message); }
-    b.disabled = false;
+      const r = await controllaChiaveMeta(t); W.chiave = r;
+      let h = esitoChiave(r);
+      if (!r.nonVerificabile) {
+        const valide = r.pagine.filter(p => p.ig && !S.pagine.some(x => String(x.dati.page_id || '') === p.id));
+        if (valide.length === 1 && !W.pageId) W.pageId = valide[0].id;
+        if (r.pagine.length) h += `<p class="piccolo-t" style="margin:14px 0 0">${r.pagine.length > 1 ? 'La chiave vede più Pagine: scegli quella da collegare.' : 'Pagina trovata:'}</p>${sceltaPagine(r.pagine, W.pageId, 'nv-pg')}`;
+      }
+      $('#nv-esito').innerHTML = h;
+      $$('input[name=nv-pg]').forEach(i => i.onchange = () => { W.pageId = i.value; aggiornaP2(); });
+      aggiornaP2();
+      return true;
+    } catch (x) { $('#nv-esito').innerHTML = `<p class="nota ko">${esc(x.message)}</p>`; return false; }
+    finally { b.disabled = false; }
+  };
+  const chiaveOk = () => W.chiave && (W.chiave.nonVerificabile || (W.pageId && !W.chiave.mancanti?.length));
+  const aggiornaP2 = () => $('#p2').classList.toggle('fatto', !!chiaveOk());
+  $('#nv-controlla').onclick = controlla;
+  $('#nv-form').onsubmit = async e => {
+    e.preventDefault();
+    const err = m => { $('#nv-err').textContent = m; $('#nv-err').hidden = false; };
+    $('#nv-err').hidden = true;
+    const s = slug(), nome = $('#nv-nome').value.trim(), drive = idDrive($('#nv-drive').value), token = $('#nv-token').value.trim();
+    if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(s)) return err('Scegli un nome di almeno 2 lettere o numeri');
+    if (S.pagine.some(p => p.slug === s)) return err('Esiste già una pagina con questo nome: scegline un altro');
+    if (!W.chiave && !await controlla()) return err('Controlla la chiave Meta al passo 2');
+    if (!chiaveOk()) return err(W.chiave.pagine?.some(p => p.ig) && !W.pageId ? 'Scegli la Pagina da collegare al passo 2' : 'Sistema la chiave Meta al passo 2 prima di continuare');
+    const doppia = W.pageId && S.pagine.find(p => String(p.dati.page_id || '') === W.pageId);
+    if (doppia) return err(`Questa Pagina è già gestita da “${doppia.dati.nome || doppia.slug}”`);
+    if (!drive) return err('Incolla il link della cartella Drive al passo 3');
+    const attiva = $('#nv-attiva').checked;
+    $('#nv-form').hidden = true;
+    const av = $('#nv-avanzamento'); av.hidden = false;
+    const passi = [['chiave', 'Salvo la chiave cifrata'], ['file', 'Creo calendario e impostazioni'], ['verifica', 'Verifica sul motore']];
+    av.innerHTML = `<div class="card"><h3>Creo “${esc(nome)}”</h3><ul class="controlli" id="nv-passi">${passi.map(([k, t]) => `<li class="attesa" data-p="${k}"><span class="esito">·</span><div><b>${t}</b><div></div></div></li>`).join('')}</ul><div id="nv-vf"></div><div id="nv-fine"></div></div>`;
+    const segna = (k, stato, testo = '') => { const li = $(`[data-p=${k}]`, av); li.className = stato; $('.esito', li).innerHTML = stato === 'ok' ? '✓' : stato === 'ko' ? '!' : '<span class="gira"></span>'; $(':scope > div > div', li).textContent = testo; };
+    const tok = `META_TOKEN_${s.toUpperCase().replace(/-/g, '_')}`;
+    try {
+      segna('chiave', 'attesa'); await salvaSegreto(tok, token); segna('chiave', 'ok', tok);
+      segna('file', 'attesa');
+      const acc = {nome, attivo: false, token_secret: tok, page_id: W.pageId || '', drive_cartella: drive};
+      const intest = '# Pagina gestita dal motore. Si modifica dalla dashboard (scheda Impostazioni).\n';
+      await scriviFile(`account/${s}/config.yaml`, '# Impostazioni della pagina (modificabili dalla dashboard)\n' + jsyaml.dump({notifiche: {server: 'https://ntfy.sh', canale: W.canale, storie_pubblicate: true, minuti_modifica: 15}}, {lineWidth: -1}), null, `Dashboard: notifiche ${s}`);
+      await scriviFile(`account/${s}/calendario.yaml`, `# Calendario di ${nome}: si gestisce dalla dashboard (scheda Calendario)\n\nfuso_orario: Europe/Rome\ncontenuti: []\n`, null, `Dashboard: calendario ${s}`);
+      await scriviFile(`account/${s}/stato.json`, '{}\n', null, `Dashboard: storico ${s}`);
+      await scriviFile(`account/${s}/account.yaml`, intest + jsyaml.dump(acc, {lineWidth: -1}), null, `Dashboard: nuova pagina ${s}`);
+      segna('file', 'ok', `account/${s}/`);
+      await caricaPagine(); riempiSelettore(); await caricaPagina(s); riempiSelettore();
+      segna('verifica', 'attesa', 'Di solito 1-3 minuti. Puoi restare su questa schermata.');
+      const ok = await verificaPagina(s, $('#nv-vf'));
+      if (ok) {
+        segna('verifica', 'ok', 'Tutto collegato');
+        if (attiva) await salvaAccount({...S.acc, attivo: true}, `Attiva ${s}`);
+        $('#nv-fine').innerHTML = `<p class="nota ok">“${esc(nome)}” è pronta${attiva ? ' e accesa' : ''}. Ora aggiungi i contenuti dal Calendario: usciranno da soli agli orari scelti.</p>
+          <div class="riga-btn"><button class="btn primario" id="nv-cal">Vai al calendario</button><button class="btn" id="nv-pan">Panoramica</button></div>`;
+      } else {
+        segna('verifica', 'ko', ok === null ? 'Risultato non ancora arrivato' : 'Alcuni controlli non sono passati');
+        $('#nv-fine').innerHTML = `<p class="nota warn">La pagina è stata creata ma resta <b>spenta</b> finché i controlli non sono ok. Sistema quello che è segnato sopra (di solito: cartella Drive non condivisa o chiave senza la Pagina), poi premi “Verifica ora” nella Panoramica.</p>
+          <div class="riga-btn"><button class="btn primario" id="nv-pan">Panoramica</button><button class="btn" id="nv-imp">Impostazioni</button></div>`;
+      }
+      $('#nv-cal')?.addEventListener('click', () => vai('calendario'));
+      $('#nv-pan')?.addEventListener('click', () => vai('panoramica'));
+      $('#nv-imp')?.addEventListener('click', () => vai('impostazioni'));
+    } catch (x) {
+      const li = $('#nv-passi .attesa'); if (li) segna(li.dataset.p, 'ko', x.message);
+      $('#nv-fine').innerHTML = `<p class="nota ko">Non riuscito: ${esc(x.message)}</p><div class="riga-btn"><button class="btn" id="nv-riprova">Torna al modulo</button></div>`;
+      $('#nv-riprova').onclick = () => { av.hidden = true; $('#nv-form').hidden = false; };
+    }
   };
 };
 
+// ------------------------------------------------------------------ guida
 VISTE.guida = async el => {
   const email = S.motore.drive_email || "l'indirizzo dell'account di servizio Google";
-  el.innerHTML = `<div class="guida"><h1>Guida</h1>
-  <p>Come funziona: ogni 30 minuti (dalle 8 alle 23) <b>cron-job.org</b> avvia il motore su GitHub, che per ogni pagina attiva guarda il calendario e pubblica quello che è in orario. Questa dashboard modifica calendario, impostazioni e chiavi.</p>
-  <h3>Aggiungere una nuova pagina social</h3>
+  el.innerHTML = `<div class="guida">
+  ${intesta('Guida', 'Tutto si fa da qui: non serve aprire GitHub né cron-job.org.')}
+  <h2>Come funziona</h2>
+  <p>Ogni 30 minuti, dalle 8 alle 23, il motore controlla il calendario di ogni pagina accesa e pubblica quello che è in orario su Instagram e Facebook. Le grafiche arrivano dalla cartella Drive della pagina. Questa dashboard modifica calendario, impostazioni e chiavi: ogni pagina ha i suoi, separati dalle altre.</p>
+
+  <h2>Aggiungere una nuova pagina social</h2>
+  <p>Circa 15 minuti, una volta sola. I passi 1-3 si fanno su Instagram e Meta, il resto qui.</p>
   <ol class="passi">
-    <li><b>Instagram professionale.</b> Crea il profilo e passalo ad account professionale → <b>Business</b> (non Creator: solo così le API pubblicano le storie).</li>
-    <li><b>Pagina Facebook.</b> Creala e collegala all'Instagram: Pagina → Impostazioni → Account collegati → Instagram. Controlla in Meta Business Suite che si vedano entrambi.</li>
-    <li><b>Token Meta.</b> Su <a href="https://business.facebook.com/settings/system-users" target="_blank" rel="noopener">business.facebook.com/settings/system-users</a>: puoi riusare l'utente di sistema esistente o crearne uno nuovo. Assegnagli con controllo completo la nuova <b>Pagina</b>, il nuovo <b>Instagram</b> e l'app <b>Publisher</b>.
-      Poi <b>Genera nuovo token</b>, scadenza <b>Mai</b>, con i permessi <code>instagram_basic</code>, <code>instagram_content_publish</code>, <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_posts</code>, <code>business_management</code>. Copialo.
-      <br><span class="piccolo-t">Se il token vede più Pagine, nella dashboard va indicato l'ID della Pagina.</span></li>
-    <li><b>Cartella Drive.</b> Crea una cartella con le grafiche (anche con sottocartelle) e condividila come <b>Visualizzatore</b> con <span class="codice">${esc(email)}</span>, togliendo “Invia notifica”.</li>
-    <li><b>ntfy.</b> Nell'app ntfy iscriviti al canale che la dashboard propone per la pagina (server ntfy.sh).</li>
-    <li><b>Crea la pagina.</b> Scheda <b>+ Nuova pagina</b>: nome, link della cartella Drive, token, canale ntfy. La dashboard crea tutto, salva il token cifrato e lancia il primo controllo.</li>
-    <li><b>Calendario.</b> Nella scheda Calendario aggiungi i contenuti scegliendo le grafiche con l'anteprima. Quando sei pronto, accendi la pagina nella Panoramica.</li>
+    <li><b>Instagram professionale.</b> Nell'app: Impostazioni → Tipo di account e strumenti → Passa a un account professionale (<b>Creator</b> o <b>Business</b>, come Riviera Xperience).</li>
+    <li><b>Pagina Facebook collegata.</b> Crea la Pagina e collegala all'Instagram: Pagina → Impostazioni → Account collegati → Instagram. Poi apri <a href="https://business.facebook.com/settings/pages" target="_blank" rel="noopener">Business Suite → Impostazioni → Pagine</a> e controlla che la Pagina sia lì (se manca: Aggiungi → Aggiungi una Pagina). Fai lo stesso in <a href="https://business.facebook.com/settings/instagram-account-v2s" target="_blank" rel="noopener">Account Instagram</a>.</li>
+    <li><b>Chiave Meta.</b> Apri <a href="https://business.facebook.com/settings/system-users" target="_blank" rel="noopener">Business Suite → Utenti di sistema</a> e scegli l'utente esistente (<b>rivierabot</b>), non serve crearne un altro.
+      <ul>
+        <li><b>Assegna risorse</b> → la nuova <b>Pagina</b> e il nuovo <b>Instagram</b>, con <b>controllo completo</b>.</li>
+        <li><b>Genera nuovo token</b> → app <b>Riviera Xperience Publisher</b> → scadenza <b>Mai</b> → spunta <code>instagram_basic</code> <code>instagram_content_publish</code> <code>pages_show_list</code> <code>pages_read_engagement</code> <code>pages_manage_posts</code> <code>business_management</code> → copia la chiave.</li>
+        <li>Generare una chiave nuova non disattiva quella di Riviera Xperience: continua a funzionare.</li>
+      </ul></li>
+    <li><b>Cartella Drive.</b> Crea una cartella con le grafiche della pagina (puoi usare sottocartelle, es. Post, Storie, Reel). Condividi → aggiungi <span class="codice">${esc(email)}</span> come <b>Visualizzatore</b> → togli “Invia notifica” → Condividi. Copia il link della cartella.</li>
+    <li><b>Crea la pagina qui.</b> Apri <a href="#" data-vai="nuova">Nuova pagina</a>: inserisci il nome, incolla la chiave e premi “Controlla chiave” (vedi subito Pagina e Instagram trovati), incolla il link Drive, iscriviti al canale ntfy mostrato, poi “Crea pagina”.</li>
+    <li><b>Verifica automatica.</b> Il motore controlla Meta, Drive, calendario e notifiche, e ti manda una notifica di prova. Se è tutto ok la pagina si accende da sola. Se qualcosa non va, la schermata dice cosa sistemare.</li>
+    <li><b>Contenuti.</b> Scegli la pagina dal menu in alto e aggiungi i contenuti dal <b>Calendario</b> o toccando una grafica in <b>Grafiche</b>. Escono da soli agli orari scelti.</li>
   </ol>
-  <p>Non serve toccare GitHub né cron-job.org: il timer esistente lavora già per tutte le pagine.</p>
-  <h3>Uso di tutti i giorni</h3>
+
+  <h2>Uso di tutti i giorni</h2>
   <ul>
-    <li><b>Calendario:</b> aggiungi, modifica, duplica o elimina contenuti. “Cambia un orario in blocco” sposta per esempio tutte le storie delle 15:30 alle 16:00.</li>
-    <li><b>Grafiche:</b> le nuove grafiche caricate su Drive compaiono da sole entro qualche ora (o subito con “Aggiorna da Drive”). Tocca una grafica per programmarla.</li>
-    <li><b>Storie con link o musica:</b> appena una storia esce arriva la notifica su ntfy. Per le storie che vuoi pubblicare tu con sticker, usa il tipo “Storia a mano”: arriva la notifica con la grafica pronta.</li>
-    <li><b>Pubblica ora:</b> su ogni contenuto non ancora uscito c'è il pulsante per mandarlo subito.</li>
-    <li><b>Spegnere tutto:</b> interruttore “Pubblicazione automatica” nella Panoramica. Spegnere una sola pagina: interruttore “Questa pagina attiva”.</li>
+    <li><b>Cambiare pagina:</b> menu in alto a sinistra (sul telefono in alto).</li>
+    <li><b>Calendario:</b> aggiungi, modifica, duplica o elimina. “Cambia un orario in blocco” sposta ad esempio tutte le storie delle 15:30 alle 16:00.</li>
+    <li><b>Grafiche:</b> quelle nuove su Drive compaiono da sole entro qualche ora, o subito con “Aggiorna da Drive”.</li>
+    <li><b>Storie con link o musica:</b> scrivili nel contenuto. Quando la storia esce ti arriva la notifica con link e canzone: su Instagram apri la storia → Modifica → aggiungi lo sticker, entro 15 minuti.</li>
+    <li><b>Pubblica ora:</b> su ogni contenuto non ancora uscito.</li>
+    <li><b>Spegnere:</b> nella Panoramica, “Automatica” ferma tutte le pagine, “Questa pagina” solo quella scelta.</li>
+    <li><b>Collegamenti:</b> “Verifica ora” nella Panoramica ricontrolla tutto in qualsiasi momento.</li>
   </ul>
-  <h3>Regole di Instagram da ricordare</h3>
-  <ul><li>Carosello: da 2 a 10 grafiche · Reel: un video · Storie: niente sticker via API.</li><li>Massimo 100 pubblicazioni Instagram ogni 24 ore per profilo.</li></ul>
-  <h3>Chiavi e sicurezza</h3>
-  <ul><li>La chiave di accesso GitHub di questa dashboard resta solo nel browser del dispositivo. Su un dispositivo non tuo, togli “Ricorda”.</li>
-  <li>Token Meta e account Google sono salvati cifrati nei Secrets di GitHub: la dashboard può sostituirli, nessuno può rileggerli.</li></ul></div>`;
+
+  <h2>Regole di Instagram</h2>
+  <ul><li>Carosello da 2 a 10 grafiche, reel con un video.</li><li>Le storie escono senza sticker: link e musica si aggiungono a mano dopo.</li><li>Massimo 100 pubblicazioni ogni 24 ore per profilo.</li></ul>
+
+  <h2>Sicurezza</h2>
+  <ul><li>La chiave GitHub con cui entri resta solo su questo dispositivo. Su un dispositivo non tuo togli “Ricorda”.</li>
+  <li>Chiavi Meta e account Google vengono cifrati nel browser prima di essere salvati: nessuno può rileggerli, si possono solo sostituire.</li>
+  <li>Il canale ntfy è come una password: chi conosce il nome legge le notifiche.</li></ul></div>`;
+  $$('[data-vai]', el).forEach(a => a.onclick = e => { e.preventDefault(); vai(a.dataset.vai); });
 };
 
 // ------------------------------------------------------------------ navigazione
@@ -574,20 +799,30 @@ function apri(html) { $('#modale-corpo').innerHTML = html; const m = $('#modale'
 function chiudi() { $('#modale').close(); }
 function conferma(titolo, testo) {
   return new Promise(ok => {
-    apri(`<h2>${esc(titolo)}</h2><p class="mute">${esc(testo || '')}</p><div class="riga-btn"><button class="btn primario" id="cf-si">Sì</button><button class="btn fantasma" id="cf-no">Annulla</button></div>`);
+    apri(`<h2>${esc(titolo)}</h2><p class="mute">${esc(testo || '')}</p><div class="riga-btn"><span class="spazio"></span><button class="btn fantasma" id="cf-no">Annulla</button><button class="btn primario" id="cf-si">Conferma</button></div>`);
     $('#cf-si').onclick = () => { chiudi(); ok(true); }; $('#cf-no').onclick = () => { chiudi(); ok(false); };
   });
 }
 async function mostra() {
   const el = $('#vista');
   $$('#schede button').forEach(b => b.classList.toggle('attiva', b.dataset.v === S.vista));
-  if (!S.pagine.length && !['nuova', 'guida'].includes(S.vista)) { el.innerHTML = '<h1>Nessuna pagina</h1><p>Crea la prima dalla scheda “+ Nuova pagina”.</p>'; return; }
-  try { await VISTE[S.vista](el); } catch (e) { el.innerHTML = `<p class="errore">Errore: ${esc(e.message)}</p>`; }
+  if (!S.pagine.length && !['nuova', 'guida'].includes(S.vista)) { el.innerHTML = `${intesta('Nessuna pagina')}<p>Crea la prima da “Nuova pagina”.</p>`; return; }
+  try { await VISTE[S.vista](el); } catch (e) { el.innerHTML = `<p class="nota ko">Errore: ${esc(e.message)}</p>`; }
+  window.scrollTo(0, 0);
 }
 function vai(v) { S.vista = v; location.hash = v; mostra(); }
 async function ricarica() { await caricaPagine(); await caricaPagina(S.slug); riempiSelettore(); mostra(); }
 function riempiSelettore() {
-  $('#sel-pagina').innerHTML = S.pagine.map(p => `<option value="${esc(p.slug)}" ${p.slug === S.slug ? 'selected' : ''}>${esc(p.dati.nome || p.slug)}${p.dati.attivo === false ? ' (spenta)' : ''}</option>`).join('');
+  const html = S.pagine.map(p => `<option value="${esc(p.slug)}" ${p.slug === S.slug ? 'selected' : ''}>${esc(p.dati.nome || p.slug)}${p.dati.attivo === false ? ' (spenta)' : ''}</option>`).join('')
+    + '<option value="__nuova">＋ Aggiungi pagina</option>';
+  ['#sel-pagina', '#sel-pagina-m'].forEach(s => { $(s).innerHTML = html; $(s).value = S.slug; });
+}
+async function cambiaPagina(e) {
+  if (e.target.value === '__nuova') { e.target.value = S.slug; return vai('nuova'); }
+  $('#vista').innerHTML = '<p class="mute">Carico…</p>';
+  await caricaPagina(e.target.value); riempiSelettore();
+  if (S.vista === 'nuova') S.vista = 'panoramica';
+  mostra();
 }
 
 async function entra() {
@@ -610,12 +845,20 @@ $('#login-form').onsubmit = async e => {
     if ($('#lg-ricorda').checked) try { localStorage.setItem('sm-accesso', JSON.stringify({token: S.token, repo: S.repo})); } catch {}
     await entra();
   } catch (x) {
-    errore.textContent = x.status === 401 ? 'Chiave non valida o scaduta' : x.status === 404 ? 'Repository non trovato o chiave senza accesso al repository' : 'Errore: ' + x.message;
+    errore.textContent = x.status === 401 ? 'Chiave non valida o scaduta' : x.status === 404 ? 'Repository non trovato, oppure la chiave non ha accesso a questo repository' : 'Errore: ' + x.message;
     errore.hidden = false;
   }
 };
-$('#btn-esci').onclick = () => { try { localStorage.removeItem('sm-accesso'); } catch {} location.reload(); };
-$('#sel-pagina').onchange = async e => { $('#vista').innerHTML = '<p class="mute">Carico…</p>'; await caricaPagina(e.target.value); mostra(); };
+const esci = () => { try { localStorage.removeItem('sm-accesso'); } catch {} location.hash = ''; location.reload(); };
+$('#btn-esci').onclick = esci;
+$('#sel-pagina').onchange = cambiaPagina;
+$('#sel-pagina-m').onchange = cambiaPagina;
+$('#btn-menu-m').onclick = () => {
+  apri(`<h2>Menu</h2><div class="nav" style="margin-top:10px">
+    <button data-m="nuova">${icona('plus')}Nuova pagina</button><button data-m="guida">${icona('book')}Guida</button><button data-m="esci">${icona('out')}Esci</button></div>
+    <div class="riga-btn"><span class="spazio"></span><button class="btn" data-chiudi>Chiudi</button></div>`);
+  $$('[data-m]').forEach(b => b.onclick = () => { chiudi(); b.dataset.m === 'esci' ? esci() : vai(b.dataset.m); });
+};
 $$('#schede button').forEach(b => b.onclick = () => vai(b.dataset.v));
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (VISTE[h] && h !== S.vista) { S.vista = h; mostra(); } });
 

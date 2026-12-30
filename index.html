@@ -2,20 +2,35 @@
 <html lang="it">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Social Manager</title>
 <meta name="robots" content="noindex">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1015" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Cpath d='M9 21l5-5 4 4 6-8' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;550;600;650&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-logo" viewBox="0 0 24 24"><path d="M4 17l5-5 4 4 7-9"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/></symbol>
+  <symbol id="i-set" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2V5z"/><path d="M4 19a2 2 0 012-2h13"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3M10 16l4-4-4-4M14 12H4"/></symbol>
+</svg>
+
 <!-- Accesso -->
 <section id="login" class="login" hidden>
   <div class="login-box">
-    <h1>Social Manager</h1>
-    <p>Pubblicazione automatica di post, reel e storie su Instagram e Facebook, per tutte le tue pagine.</p>
+    <div class="logo"><i><svg><use href="#i-logo"/></svg></i>Social Manager</div>
+    <h1>Accedi</h1>
+    <p class="mute">Pubblicazione automatica di post, reel e storie su Instagram e Facebook.</p>
     <form id="login-form">
       <label>Chiave di accesso GitHub
         <input id="lg-token" type="password" autocomplete="off" placeholder="github_pat_…" required>
@@ -23,44 +38,53 @@
       <label>Repository del motore
         <input id="lg-repo" value="eventdimensionofficial/riviera-social-bot" required>
       </label>
-      <label class="check"><input id="lg-ricorda" type="checkbox" checked> Ricorda su questo dispositivo</label>
+      <label class="check" style="margin-top:14px"><input id="lg-ricorda" type="checkbox" checked> Ricorda su questo dispositivo</label>
       <button class="btn primario" type="submit">Entra</button>
-      <p id="lg-errore" class="errore" hidden></p>
+      <p id="lg-errore" class="errore" hidden style="margin-top:12px"></p>
     </form>
     <details class="aiuto">
       <summary>Come creo la chiave di accesso?</summary>
       <ol>
         <li>Apri <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a></li>
-        <li>Nome: <b>dashboard-social</b> · Scadenza: <b>1 anno</b></li>
+        <li>Nome <b>dashboard-social</b>, scadenza <b>1 anno</b></li>
         <li>Repository access: <b>Only select repositories</b> → il repository del motore</li>
-        <li>Permissions → Repository: <b>Contents</b>, <b>Actions</b>, <b>Secrets</b> e <b>Variables</b> su <b>Read and write</b></li>
-        <li>Genera, copia la chiave e incollala qui sopra. Resta salvata solo su questo dispositivo.</li>
+        <li>Repository permissions: <b>Contents</b>, <b>Actions</b>, <b>Secrets</b> e <b>Variables</b> su <b>Read and write</b></li>
+        <li>Genera, copia la chiave e incollala qui. Resta salvata solo su questo dispositivo.</li>
       </ol>
     </details>
   </div>
 </section>
 
 <!-- App -->
-<div id="app" hidden>
-  <header class="top">
-    <div class="marchio">Social Manager</div>
-    <select id="sel-pagina" aria-label="Pagina social"></select>
-    <button id="btn-esci" class="btn piccolo fantasma" type="button">Esci</button>
-  </header>
-  <nav class="schede" id="schede">
-    <button data-v="panoramica" class="attiva">Panoramica</button>
-    <button data-v="calendario">Calendario</button>
-    <button data-v="grafiche">Grafiche</button>
-    <button data-v="impostazioni">Impostazioni</button>
-    <button data-v="nuova">+ Nuova pagina</button>
-    <button data-v="guida">Guida</button>
-  </nav>
-  <main id="vista"></main>
+<div id="app" class="app" hidden>
+  <aside class="lato">
+    <div class="logo"><i><svg><use href="#i-logo"/></svg></i>Social Manager</div>
+    <div class="selettore"><select id="sel-pagina" aria-label="Pagina social"></select></div>
+    <nav class="nav" id="schede">
+      <button data-v="panoramica" class="attiva"><svg class="ico"><use href="#i-home"/></svg>Panoramica</button>
+      <button data-v="calendario"><svg class="ico"><use href="#i-cal"/></svg>Calendario</button>
+      <button data-v="grafiche"><svg class="ico"><use href="#i-img"/></svg>Grafiche</button>
+      <button data-v="impostazioni"><svg class="ico"><use href="#i-set"/></svg>Impostazioni</button>
+      <div class="sep"></div>
+      <button data-v="nuova"><svg class="ico"><use href="#i-plus"/></svg>Nuova pagina</button>
+      <button data-v="guida"><svg class="ico"><use href="#i-book"/></svg>Guida</button>
+    </nav>
+    <div class="fondo nav">
+      <button id="btn-esci" type="button"><svg class="ico"><use href="#i-out"/></svg>Esci</button>
+    </div>
+  </aside>
+  <div class="contenuto">
+    <header class="testata">
+      <div class="selettore"><select id="sel-pagina-m" aria-label="Pagina social"></select></div>
+      <button class="btn piccolo" id="btn-menu-m" type="button" aria-label="Altro">•••</button>
+    </header>
+    <main id="vista"></main>
+  </div>
 </div>
 
 <!-- Finestra modale -->
 <dialog id="modale"><div id="modale-corpo"></div></dialog>
-<div id="avviso" class="avviso" hidden></div>
+<div id="avviso" class="avviso" role="status" hidden></div>
 
 <script src="vendor/js-yaml.min.js"></script>
 <script src="vendor/nacl-fast.min.js"></script>
