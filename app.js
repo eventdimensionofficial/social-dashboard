@@ -39,7 +39,7 @@ const idDrive = t => (String(t).match(/[-\w]{25,}/) || [''])[0];
 
 // ------------------------------------------------------------------ GitHub
 async function gh(path, opt = {}) {
-  const r = await fetch(`https://api.github.com/repos/${S.repo}${path}`, {
+  const r = await fetch(`https://api.github.com/repos/${opt.repo || S.repo}${path}`, {
     ...opt,
     headers: {Authorization: `Bearer ${S.token}`, Accept: opt.accept || 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28', ...(opt.body ? {'Content-Type': 'application/json'} : {})},
@@ -525,6 +525,80 @@ function esitoChiave(r) {
   return h;
 }
 
+// ------------------------------------------------------------------ accesso con nome utente e password
+/* La chiave GitHub viene cifrata (AES-GCM) con una chiave ricavata da nome utente e password (PBKDF2, 600.000 giri)
+   e salvata in accesso.json nel repository pubblico della dashboard: senza password è illeggibile. */
+const ITER = 600000;
+const bytesB64 = b => { let s = ''; new Uint8Array(b).forEach(x => s += String.fromCharCode(x)); return btoa(s); };
+const b64Bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function chiaveAccesso(utente, password, sale, iter) {
+  const enc = new TextEncoder();
+  const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+  const u = enc.encode(utente.trim().toLowerCase());
+  const s = new Uint8Array(sale.length + u.length); s.set(sale); s.set(u, sale.length);
+  return crypto.subtle.deriveKey({name: 'PBKDF2', salt: s, iterations: iter, hash: 'SHA-256'}, base, {name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
+}
+async function cifraAccesso(utente, password, dati) {
+  const sale = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const k = await chiaveAccesso(utente, password, sale, ITER);
+  const ct = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, k, new TextEncoder().encode(JSON.stringify(dati)));
+  return {v: 1, iter: ITER, sale: bytesB64(sale), iv: bytesB64(iv), dati: bytesB64(ct)};
+}
+async function decifraAccesso(a, utente, password) {
+  const k = await chiaveAccesso(utente, password, b64Bytes(a.sale), a.iter || ITER);
+  try { return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: b64Bytes(a.iv)}, k, b64Bytes(a.dati)))); }
+  catch { throw new Error('Nome utente o password sbagliati'); }
+}
+async function leggiAccesso() {
+  try { const r = await fetch(`accesso.json?t=${Date.now()}`, {cache: 'no-store'}); return r.ok ? await r.json() : null; } catch { return null; }
+}
+const repoDashboard = () => `${S.repo.split('/')[0]}/social-dashboard`;
+async function salvaAccesso(utente, password) {
+  const a = await cifraAccesso(utente, password, {token: S.token, repo: S.repo});
+  const repo = repoDashboard();
+  let sha;
+  try { sha = (await gh('/contents/accesso.json?ref=main', {repo})).sha; } catch (e) { if (e.status !== 404) throw e; }
+  try {
+    await gh('/contents/accesso.json', {repo, method: 'PUT', body: JSON.stringify({message: 'Accesso dashboard aggiornato', content: b64enc(JSON.stringify(a) + '\n'), sha, branch: 'main'})});
+  } catch (e) {
+    if ([403, 404].includes(e.status)) {
+      const x = new Error('NO_ACCESSO'); x.repo = repo; throw x;
+    }
+    throw e;
+  }
+}
+function cardAccesso() {
+  return `<div class="card" id="card-accesso">
+    <div class="card-testa"><h3>Accesso alla dashboard</h3><span class="badge ${S.accesso ? 'ok' : 'warn'}">${S.accesso ? 'Password impostata' : 'Da impostare'}</span></div>
+    <p class="piccolo-t">Vale per tutta la dashboard: da qualsiasi telefono o computer entri con nome utente e password. Scegli una password lunga che usi solo qui (almeno 12 caratteri).</p>
+    <label>Nome utente<input id="ac-utente" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+    <label>Nuova password<input id="ac-pw" type="password" autocomplete="new-password"></label>
+    <label>Ripeti la password<input id="ac-pw2" type="password" autocomplete="new-password"></label>
+    <div id="ac-esito"></div>
+    <div class="riga-btn"><button class="btn primario" type="button" id="ac-salva">${S.accesso ? 'Cambia accesso' : 'Imposta accesso'}</button></div>
+  </div>`;
+}
+function collegaAccesso() {
+  $('#ac-salva').onclick = async e => {
+    const u = $('#ac-utente').value.trim(), p = $('#ac-pw').value, esito = $('#ac-esito');
+    const ko = m => esito.innerHTML = `<p class="nota ko">${m}</p>`;
+    if (u.length < 3) return ko('Il nome utente deve avere almeno 3 caratteri');
+    if (p.length < 12) return ko('La password deve avere almeno 12 caratteri');
+    if (p !== $('#ac-pw2').value) return ko('Le due password non coincidono');
+    if (p.toLowerCase().includes(u.toLowerCase())) return ko('La password non deve contenere il nome utente');
+    e.target.disabled = true; esito.innerHTML = '<p class="piccolo-t"><span class="gira"></span> Cifro e salvo…</p>';
+    try {
+      await salvaAccesso(u, p);
+      S.accesso = true; $('#ac-pw').value = $('#ac-pw2').value = '';
+      esito.innerHTML = '<p class="nota ok">Fatto. Tra 1-2 minuti (il tempo che GitHub aggiorni la pagina) potrai entrare con nome utente e password da qualsiasi dispositivo.</p>';
+    } catch (x) {
+      if (x.message === 'NO_ACCESSO') ko(`La chiave GitHub con cui sei entrato non può scrivere su <b>${esc(x.repo)}</b>. Apri <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">github.com/settings/personal-access-tokens</a> → <b>dashboard-social</b> → <b>Edit</b> → Repository access → aggiungi <b>social-dashboard</b> → <b>Update</b>. Poi riprova qui.`);
+      else ko('Non riuscito: ' + esc(x.message));
+    }
+    e.target.disabled = false;
+  };
+}
+
 // ------------------------------------------------------------------ impostazioni
 VISTE.impostazioni = async el => {
   const pp = percorsi(S.pagine.find(p => p.slug === S.slug));
@@ -560,8 +634,10 @@ VISTE.impostazioni = async el => {
           <label>File JSON dell'account di servizio<textarea id="im-google" placeholder="Incolla qui tutto il contenuto del file .json" style="min-height:80px"></textarea></label>
           <div class="riga-btn"><button class="btn" id="im-salva-google" type="button">Sostituisci</button></div>
         </div>
+        ${cardAccesso()}
       </div>
     </div>`;
+  collegaAccesso();
   $('#im-form').onsubmit = async e => {
     e.preventDefault(); const b = $('button[type=submit]', e.target); b.disabled = true;
     try {
@@ -748,6 +824,256 @@ VISTE.nuova = async el => {
   };
 };
 
+// ------------------------------------------------------------------ video per l'editing
+const PEZZO = 12 * 1024 * 1024;   // i file vanno su GitHub a pezzi da 12 MB
+const STATI_VIDEO = {caricamento: ['warn', 'Caricamento'], in_attesa: ['warn', 'In coda'], fatto: ['ok', 'Su Drive'], errore: ['ko', 'Errore']};
+const codiceGoogle = segreto => `// Ponte "Video Claude": carica i video nella cartella "Video Claude" del tuo Google Drive.
+// Lo usa la tua dashboard Social Manager. Non condividere questo codice: contiene una chiave segreta.
+const SEGRETO = '${segreto}';
+const CARTELLA = 'Video Claude';
+
+function doPost(e) {
+  try {
+    const d = JSON.parse(e.postData.contents);
+    if (d.segreto !== SEGRETO) return risposta({errore: 'non autorizzato'});
+    const cartella = trovaCartella();
+    if (d.azione === 'prova') {
+      return risposta({ok: true, cartella: cartella.getId(), url: cartella.getUrl(), utente: Session.getEffectiveUser().getEmail()});
+    }
+    if (d.azione === 'sessione') {
+      const h = {Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'X-Upload-Content-Type': d.tipo || 'video/mp4'};
+      if (d.dimensione) h['X-Upload-Content-Length'] = String(d.dimensione);
+      const r = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,webViewLink', {
+        method: 'post', contentType: 'application/json; charset=UTF-8', headers: h, muteHttpExceptions: true,
+        payload: JSON.stringify({name: d.nome || 'video.mp4', parents: [cartella.getId()], description: d.descrizione || ''})});
+      if (r.getResponseCode() !== 200) return risposta({errore: r.getContentText().slice(0, 300)});
+      const t = r.getAllHeaders();
+      return risposta({ok: true, url: t['Location'] || t['location']});
+    }
+    return risposta({errore: 'azione sconosciuta'});
+  } catch (err) {
+    return risposta({errore: String(err)});
+  }
+}
+
+function doGet() { return risposta({ok: true, servizio: 'Video Claude'}); }
+
+function trovaCartella() {
+  const p = PropertiesService.getScriptProperties();
+  const id = p.getProperty('cartella');
+  if (id) { try { const c = DriveApp.getFolderById(id); if (!c.isTrashed()) return c; } catch (e) {} }
+  const it = DriveApp.getFoldersByName(CARTELLA);
+  const c = it.hasNext() ? it.next() : DriveApp.createFolder(CARTELLA);
+  p.setProperty('cartella', c.getId());
+  return c;
+}
+
+function risposta(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+// Premi "Esegui" su questa funzione la prima volta, per dare i permessi.
+function autorizza() { Logger.log('Cartella: ' + trovaCartella().getUrl()); UrlFetchApp.fetch('https://www.google.com'); }
+`;
+const idVideo = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${casuale(2)}`; };
+const pesoLeggibile = b => b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b > 1e6 ? Math.round(b / 1e6) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
+async function avviaVideo(modalita = 'elabora') {
+  await gh('/actions/workflows/video.yml/dispatches', {method: 'POST', body: JSON.stringify({ref: 'main', inputs: {modalita}})});
+}
+async function leggiCoda() {
+  const el = await gh(`/contents/video/coda?ref=main&t=${Date.now()}`).catch(e => { if (e.status === 404) return []; throw e; });
+  const file = el.filter(x => x.name.endsWith('.json')).sort((a, b) => b.name.localeCompare(a.name)).slice(0, 40);
+  return (await Promise.all(file.map(async f => { const r = await leggiFile(`video/coda/${f.name}`); return r.testo ? {...JSON.parse(r.testo), _sha: r.sha} : null; }))).filter(Boolean);
+}
+const aBase64 = blob => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => ko(r.error); r.readAsDataURL(blob); });
+async function nelRamoInbox(id, parti) {
+  for (let t = 0; ; t++) {
+    let testa = null;
+    try { testa = (await gh('/git/ref/heads/video-inbox')).object.sha; } catch (e) { if (e.status !== 404) throw e; }
+    const base = testa ? (await gh(`/git/commits/${testa}`)).tree.sha : undefined;
+    const albero = await gh('/git/trees', {method: 'POST', body: JSON.stringify({base_tree: base, tree: parti.map((s, i) => ({path: `in/${id}/${String(i).padStart(4, '0')}`, mode: '100644', type: 'blob', sha: s}))})});
+    const c = await gh('/git/commits', {method: 'POST', body: JSON.stringify({message: `Video ${id}`, tree: albero.sha, parents: testa ? [testa] : []})});
+    try {
+      if (testa) await gh('/git/refs/heads/video-inbox', {method: 'PATCH', body: JSON.stringify({sha: c.sha})});
+      else await gh('/git/refs', {method: 'POST', body: JSON.stringify({ref: 'refs/heads/video-inbox', sha: c.sha})});
+      return;
+    } catch (e) { if (t >= 4) throw e; await new Promise(r => setTimeout(r, 1500)); }
+  }
+}
+async function caricaVideo(file, nota, avanzamento) {
+  const id = idVideo(), path = `video/coda/${id}.json`;
+  let voce = {id, tipo: 'file', nome: file.name, dimensione: file.size, nota, stato: 'caricamento', creato: new Date().toISOString()};
+  let sha = await scriviFile(path, JSON.stringify(voce, null, 1) + '\n', null, `Video: carico ${file.name}`);
+  const parti = [], n = Math.ceil(file.size / PEZZO);
+  for (let i = 0; i < n; i++) {
+    const dati = await aBase64(file.slice(i * PEZZO, (i + 1) * PEZZO));
+    let r;
+    for (let t = 0; ; t++) { try { r = await gh('/git/blobs', {method: 'POST', body: JSON.stringify({content: dati, encoding: 'base64'})}); break; } catch (e) { if (t >= 2) throw e; await new Promise(z => setTimeout(z, 2000)); } }
+    parti.push(r.sha); avanzamento((i + 1) / n);
+  }
+  await nelRamoInbox(id, parti);
+  voce = {...voce, parti, stato: 'in_attesa'};
+  await scriviFile(path, JSON.stringify(voce, null, 1) + '\n', sha, `Video: ${file.name} pronto`);
+}
+async function salvaVoceVideo(v, msg) {
+  const {_sha, ...dati} = v;
+  return scriviFile(`video/coda/${v.id}.json`, JSON.stringify(dati, null, 1) + '\n', _sha, msg);
+}
+function richiestaEditing(v) {
+  return `Prendi da Google Drive, cartella "Video Claude", il file "${v.nome_drive || v.nome}" e montalo come al solito.${v.nota ? ' Note: ' + v.nota : ''}`;
+}
+
+VISTE.video = async el => {
+  const [ponteF, segreti] = await Promise.all([leggiFile('video/ponte.json'), elencoSegreti()]);
+  const ponte = ponteF.testo ? JSON.parse(ponteF.testo) : null;
+  const collegato = segreti.includes('VIDEO_PONTE');
+  el.innerHTML = `${intesta('Video', collegato ? `<span class="badge ok">Google Drive collegato</span>${ponte?.account ? `<span>${esc(ponte.account)}</span>` : ''}` : '<span class="badge warn">Google Drive da collegare</span>',
+      `${ponte?.cartella_url ? `<a class="btn" href="${esc(ponte.cartella_url)}" target="_blank" rel="noopener">Apri cartella Drive</a>` : ''}<button class="btn" id="vd-collega">${collegato ? 'Impostazioni' : 'Collega Google Drive'}</button>`)}
+    <p class="piccolo-t" style="margin-top:-12px">I video finiscono nella cartella <b>Video Claude</b> del tuo Google Drive. Poi nella tua chat per l'editing chiedi di prenderli da lì.</p>
+    ${collegato ? '' : '<p class="nota warn">Prima di tutto collega Google Drive (una volta sola, 3 minuti): premi “Collega Google Drive”.</p>'}
+    <div class="griglia2 pari">
+      <div class="card">
+        <h3>Carica video o audio</h3>
+        <p class="piccolo-t">MP4, MOV, MP3… dal telefono o dal computer.</p>
+        <label>File<input type="file" id="vd-file" accept="video/*,audio/*,.mp4,.mov,.mp3,.m4a,.wav" multiple></label>
+        <label>Note per l'editing (facoltative)<input id="vd-nota-f" placeholder="es. video per i pacchetti Monegros, scritte ironiche"></label>
+        <div id="vd-prog"></div>
+        <div class="riga-btn"><button class="btn primario" id="vd-carica">Carica</button></div>
+      </div>
+      <div class="card">
+        <h3>Scarica da link</h3>
+        <p class="piccolo-t">TikTok, Reel di Instagram, YouTube Shorts: incolla il link e il video viene scaricato su Drive.</p>
+        <label>Link<input id="vd-link" inputmode="url" placeholder="https://www.tiktok.com/@…/video/…"></label>
+        <label>Note per l'editing (facoltative)<input id="vd-nota-l" placeholder="es. usalo come base, togli la scritta originale"></label>
+        <div class="riga-btn"><button class="btn primario" id="vd-scarica">Salva e scarica</button></div>
+        <p class="aiuto-campo">Usa video tuoi o di cui hai i diritti, oppure come spunto: ripubblicare video di altri può violare il loro copyright.</p>
+      </div>
+    </div>
+    <div class="card" style="margin-top:20px">
+      <div class="card-testa"><h3>Coda</h3><button class="btn fantasma piccolo" id="vd-aggiorna">Aggiorna</button></div>
+      <div class="lista" id="vd-coda"><div class="vuoto">Carico…</div></div>
+    </div>`;
+  $('#vd-collega').onclick = () => collegaDrive(collegato);
+  const disegna = async () => {
+    const box = $('#vd-coda'); if (!box) return;
+    let coda; try { coda = await leggiCoda(); } catch (e) { box.innerHTML = `<div class="vuoto errore">${esc(e.message)}</div>`; return; }
+    S.codaVideo = coda;
+    box.innerHTML = coda.map(v => {
+      const [cls, txt] = STATI_VIDEO[v.stato] || ['', v.stato];
+      const quando = new Date(v.creato).toLocaleString('it-IT', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
+      return `<div class="voce voce-video" data-v="${esc(v.id)}">
+        <div class="mini vuota">${v.tipo === 'link' ? 'link' : /\.(mp3|m4a|wav)$/i.test(v.nome || '') ? 'audio' : 'video'}</div>
+        <div><div class="tit">${esc(v.nome_drive || v.nome || v.url)}</div>
+          <div class="sotto"><span class="badge ${cls}">${txt}</span><span>${esc(quando)}</span>${v.dimensione ? `<span>${pesoLeggibile(v.dimensione)}</span>` : ''}${v.nota ? `<span title="${esc(v.nota)}">📝 ${esc(v.nota.slice(0, 40))}${v.nota.length > 40 ? '…' : ''}</span>` : ''}</div>
+          ${v.errore && v.stato === 'errore' ? `<div class="piccolo-t errore" style="margin-top:4px">${esc(v.errore)}</div>` : ''}</div>
+        <div class="azioni">
+          ${v.drive_link ? `<a class="btn piccolo" href="${esc(v.drive_link)}" target="_blank" rel="noopener">Apri</a><button class="btn piccolo" data-a="copia">Copia richiesta</button>` : ''}
+          ${v.stato === 'errore' && (v.tipo === 'link' || v.parti?.length) ? '<button class="btn piccolo" data-a="riprova">Riprova</button>' : ''}
+          <button class="btn piccolo fantasma" data-a="elimina" title="Toglie dalla coda (il file su Drive resta)">✕</button>
+        </div></div>`;
+    }).join('') || '<div class="vuoto">Nessun video ancora. Carica un file o incolla un link.</div>';
+    $$('[data-v]', box).forEach(r => {
+      const v = coda.find(x => x.id === r.dataset.v);
+      $('[data-a=copia]', r)?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(richiestaEditing(v)); avviso('Richiesta copiata: incollala nella chat per l\'editing'); } catch { apri(`<h2>Richiesta per Claude</h2><p class="codice" style="display:block;padding:12px">${esc(richiestaEditing(v))}</p><div class="riga-btn"><button class="btn" data-chiudi>Chiudi</button></div>`); } });
+      $('[data-a=riprova]', r)?.addEventListener('click', async e => {
+        e.target.disabled = true;
+        try { await salvaVoceVideo({...v, stato: 'in_attesa', errore: null}, `Video: riprova ${v.id}`); await avviaVideo(); avviso('Riprovo: pronto tra 1-3 minuti'); disegna(); }
+        catch (x) { avviso('Non riuscito: ' + x.message, true); e.target.disabled = false; }
+      });
+      $('[data-a=elimina]', r)?.addEventListener('click', async () => {
+        if (!await conferma('Togliere dalla coda?', 'Il file già su Google Drive resta dov\'è.')) return;
+        try { await gh(`/contents/video/coda/${v.id}.json`, {method: 'DELETE', body: JSON.stringify({message: `Video: tolto ${v.id}`, sha: v._sha, branch: 'main'})}); disegna(); }
+        catch (x) { avviso('Non riuscito: ' + x.message, true); }
+      });
+    });
+  };
+  $('#vd-aggiorna').onclick = disegna;
+  $('#vd-scarica').onclick = async e => {
+    const url = $('#vd-link').value.trim();
+    if (!/^https?:\/\/\S+\.\S+/.test(url)) return avviso('Incolla un link valido', true);
+    if (!collegato) return collegaDrive(false);
+    e.target.disabled = true;
+    try {
+      const id = idVideo();
+      await scriviFile(`video/coda/${id}.json`, JSON.stringify({id, tipo: 'link', url, nota: $('#vd-nota-l').value.trim(), stato: 'in_attesa', creato: new Date().toISOString()}, null, 1) + '\n', null, `Video: scarica ${url}`);
+      await avviaVideo();
+      $('#vd-link').value = ''; $('#vd-nota-l').value = '';
+      avviso('Salvato: tra 1-3 minuti il video è su Drive'); disegna();
+    } catch (x) { avviso('Non riuscito: ' + x.message, true); }
+    e.target.disabled = false;
+  };
+  $('#vd-carica').onclick = async e => {
+    const files = [...$('#vd-file').files];
+    if (!files.length) return avviso('Scegli almeno un file', true);
+    if (!collegato) return collegaDrive(false);
+    if (files.some(f => !f.size)) return avviso('Uno dei file è vuoto', true);
+    e.target.disabled = true; const prog = $('#vd-prog'); const nota = $('#vd-nota-f').value.trim();
+    try {
+      for (const [i, f] of files.entries()) {
+        const riga = pct => prog.innerHTML = `<p class="piccolo-t" style="margin:12px 0 6px">${files.length > 1 ? `${i + 1}/${files.length} · ` : ''}${esc(f.name)} · ${pesoLeggibile(f.size)} · ${Math.round(pct * 100)}%</p><div class="barra"><span style="width:${Math.round(pct * 100)}%"></span></div>`;
+        riga(0); await caricaVideo(f, nota, riga);
+      }
+      await avviaVideo();
+      prog.innerHTML = '<p class="nota ok">Caricato. Tra 1-3 minuti è nella cartella Video Claude su Drive.</p>';
+      $('#vd-file').value = ''; $('#vd-nota-f').value = ''; disegna();
+    } catch (x) { prog.innerHTML = `<p class="nota ko">Non riuscito: ${esc(x.message)}. Riprova: se la connessione è lenta, meglio dal Wi-Fi.</p>`; }
+    e.target.disabled = false;
+  };
+  disegna();
+  clearInterval(S.timerVideo);
+  S.timerVideo = setInterval(() => { if (S.vista !== 'video' || !$('#vd-coda')) return clearInterval(S.timerVideo); if (S.codaVideo?.some(v => ['in_attesa', 'caricamento'].includes(v.stato))) disegna(); }, 15000);
+};
+
+function collegaDrive(gia) {
+  const segreto = casuale(24);
+  apri(`<h2>Collega Google Drive</h2>
+    <p class="mute">Una volta sola. Crei un piccolo script sul tuo account Google che lascia al bot caricare i video nella cartella <b>Video Claude</b> del tuo Drive. Meglio farlo dal computer.</p>
+    <ol class="passi">
+      <li><b>Apri</b> <a href="https://script.google.com/create" target="_blank" rel="noopener">script.google.com/create</a> con il tuo account Google. In alto rinomina il progetto in <b>Video Claude</b>.</li>
+      <li><b>Incolla il codice.</b> Cancella tutto quello che c'è nell'editor, poi incolla questo e salva (icona del dischetto):
+        <div class="riga-btn" style="margin-top:8px"><button class="btn piccolo" type="button" id="cd-copia">Copia il codice</button></div>
+        <textarea readonly id="cd-codice" style="margin-top:8px;min-height:90px;font-family:ui-monospace,monospace;font-size:11px">${esc(codiceGoogle(segreto))}</textarea></li>
+      <li><b>Dai i permessi.</b> In alto scegli la funzione <code>autorizza</code> e premi <b>Esegui</b> → Rivedi autorizzazioni → il tuo account → <b>Avanzate</b> → <b>Vai a Video Claude (non sicura)</b> → <b>Consenti</b>. È il tuo script, quindi è normale che Google lo chiami “non verificato”.</li>
+      <li><b>Pubblica.</b> In alto a destra <b>Esegui il deployment</b> → Nuovo deployment → ingranaggio → <b>App web</b>. Esegui come: <b>Me</b> · Chi ha accesso: <b>Chiunque</b> → Esegui il deployment → copia l'<b>URL dell'app web</b> (finisce con <code>/exec</code>).</li>
+      <li><b>Incolla qui l'URL</b> e premi Collega: controllo subito che funzioni.
+        <label>URL dell'app web<input id="cd-url" placeholder="https://script.google.com/macros/s/…/exec"></label></li>
+    </ol>
+    <div id="cd-esito"></div>
+    <div class="riga-btn"><span class="spazio"></span><button class="btn fantasma" data-chiudi>Chiudi</button><button class="btn primario" id="cd-ok">Collega</button></div>
+    ${gia ? `<hr style="border:0;border-top:1px solid var(--bordo);margin:24px 0 8px"><h3>Cookie di Instagram (facoltativo)</h3>
+      <p class="piccolo-t">Se Instagram chiede l'accesso per scaricare un reel, incolla qui il contenuto di un file cookies.txt esportato dal browser con il tuo Instagram aperto (estensione “Get cookies.txt LOCALLY”). Meglio un profilo secondario. Viene salvato cifrato.</p>
+      <textarea id="cd-cookie" placeholder="# Netscape HTTP Cookie File …" style="min-height:70px"></textarea>
+      <div class="riga-btn"><button class="btn" id="cd-cookie-ok">Salva cookie</button></div>` : ''}`);
+  $('#cd-copia').onclick = async () => { try { await navigator.clipboard.writeText(codiceGoogle(segreto)); avviso('Codice copiato'); } catch { $('#cd-codice').select(); avviso('Selezionato: copialo a mano', true); } };
+  $('#cd-cookie-ok')?.addEventListener('click', async e => {
+    const v = $('#cd-cookie').value.trim(); if (!v.includes('instagram')) return avviso('Non sembrano cookie di Instagram', true);
+    e.target.disabled = true;
+    try { await salvaSegreto('INSTAGRAM_COOKIES', v); $('#cd-cookie').value = ''; avviso('Cookie salvati'); } catch (x) { avviso(x.message, true); }
+    e.target.disabled = false;
+  });
+  $('#cd-ok').onclick = async e => {
+    const url = $('#cd-url').value.trim(), esito = $('#cd-esito');
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) { esito.innerHTML = '<p class="nota ko">L\'URL deve essere quello dell\'app web e finire con /exec.</p>'; return; }
+    e.target.disabled = true; esito.innerHTML = '<p class="piccolo-t"><span class="gira"></span> Provo il collegamento…</p>';
+    let prova = null;
+    try {
+      const r = await fetch(url, {method: 'POST', body: JSON.stringify({segreto, azione: 'prova'})});
+      prova = await r.json();
+    } catch { prova = null; }
+    if (prova?.errore) { esito.innerHTML = `<p class="nota ko">Lo script risponde ma: ${esc(prova.errore)}. Controlla di aver incollato il codice nuovo e ripubblicato (Gestisci deployment → modifica → Nuova versione).</p>`; e.target.disabled = false; return; }
+    try {
+      await salvaSegreto('VIDEO_PONTE', JSON.stringify({url, segreto}));
+      if (prova?.ok) {
+        const f = await leggiFile('video/ponte.json');
+        await scriviFile('video/ponte.json', JSON.stringify({quando: new Date().toISOString(), cartella_id: prova.cartella, cartella_url: prova.url, account: prova.utente}, null, 1) + '\n', f.sha, 'Video: Google Drive collegato');
+        esito.innerHTML = `<p class="nota ok">Collegato a ${esc(prova.utente || 'Google Drive')}. La cartella <a href="${esc(prova.url)}" target="_blank" rel="noopener">Video Claude</a> è pronta.</p>`;
+      } else {
+        await avviaVideo('prova');
+        esito.innerHTML = '<p class="nota warn">Salvato. Da questo browser non riesco a provarlo, lo controlla il motore: tra 1-2 minuti ricarica la scheda Video.</p>';
+      }
+      setTimeout(() => { chiudi(); mostra(); }, prova?.ok ? 2500 : 4000);
+    } catch (x) { esito.innerHTML = `<p class="nota ko">Non riuscito: ${esc(x.message)}</p>`; e.target.disabled = false; }
+  };
+}
+
 // ------------------------------------------------------------------ guida
 VISTE.guida = async el => {
   const email = S.motore.drive_email || "l'indirizzo dell'account di servizio Google";
@@ -784,11 +1110,24 @@ VISTE.guida = async el => {
     <li><b>Collegamenti:</b> “Verifica ora” nella Panoramica ricontrolla tutto in qualsiasi momento.</li>
   </ul>
 
+  <h2>Video per l'editing</h2>
+  <ol class="passi">
+    <li><b>Collega Google Drive</b> (una volta sola): scheda <a href="#" data-vai="video">Video</a> → “Collega Google Drive” e segui i 5 passi. Nel tuo Drive compare la cartella <b>Video Claude</b>.</li>
+    <li><b>Carica</b> video o audio dal telefono o dal computer, oppure <b>incolla un link</b> di TikTok, Reel o Shorts e premi “Salva e scarica”. Nelle note puoi scrivere come vuoi il montaggio.</li>
+    <li>Dopo 1-3 minuti il file è su Drive (stato <b>Su Drive</b>). Le note finiscono anche nella descrizione del file.</li>
+    <li>Premi <b>Copia richiesta</b> e incollala nella tua chat di Claude per l'editing: prende il file da Google Drive e lo monta.</li>
+  </ol>
+  <p class="piccolo-t">Instagram a volte chiede l'accesso per scaricare i reel: in quel caso puoi aggiungere i cookie in Video → Impostazioni. TikTok di solito funziona sempre.</p>
+
+  <h2>Accesso</h2>
+  <ul><li>Si entra con nome utente e password, scelti in <b>Impostazioni → Accesso alla dashboard</b>.</li>
+  <li>La chiave GitHub dura un anno: quando scade, entra con una chiave nuova (“Entra con la chiave GitHub”) e reimposta la password.</li></ul>
+
   <h2>Regole di Instagram</h2>
   <ul><li>Carosello da 2 a 10 grafiche, reel con un video.</li><li>Le storie escono senza sticker: link e musica si aggiungono a mano dopo.</li><li>Massimo 100 pubblicazioni ogni 24 ore per profilo.</li></ul>
 
   <h2>Sicurezza</h2>
-  <ul><li>La chiave GitHub con cui entri resta solo su questo dispositivo. Su un dispositivo non tuo togli “Ricorda”.</li>
+  <ul><li>Nome utente e password non sono salvati da nessuna parte: servono a sbloccare la chiave GitHub cifrata. Su un dispositivo non tuo togli “Ricorda”.</li>
   <li>Chiavi Meta e account Google vengono cifrati nel browser prima di essere salvati: nessuno può rileggerli, si possono solo sostituire.</li>
   <li>Il canale ntfy è come una password: chi conosce il nome legge le notifiche.</li></ul></div>`;
   $$('[data-vai]', el).forEach(a => a.onclick = e => { e.preventDefault(); vai(a.dataset.vai); });
@@ -806,7 +1145,7 @@ function conferma(titolo, testo) {
 async function mostra() {
   const el = $('#vista');
   $$('#schede button').forEach(b => b.classList.toggle('attiva', b.dataset.v === S.vista));
-  if (!S.pagine.length && !['nuova', 'guida'].includes(S.vista)) { el.innerHTML = `${intesta('Nessuna pagina')}<p>Crea la prima da “Nuova pagina”.</p>`; return; }
+  if (!S.pagine.length && !['nuova', 'guida', 'video'].includes(S.vista)) { el.innerHTML = `${intesta('Nessuna pagina')}<p>Crea la prima da “Nuova pagina”.</p>`; return; }
   try { await VISTE[S.vista](el); } catch (e) { el.innerHTML = `<p class="nota ko">Errore: ${esc(e.message)}</p>`; }
   window.scrollTo(0, 0);
 }
@@ -836,18 +1175,37 @@ async function entra() {
   mostra();
 }
 
+let modoChiave = false;
+function mostraModoChiave(si) {
+  modoChiave = si; $('#lg-chiave').hidden = !si; $('#lg-pw').hidden = si;
+  $('#lg-token').required = si; $('#lg-utente').required = $('#lg-password').required = !si;
+  if (si) $('#lg-aiuto').open = true;
+}
+$('#lg-usa-chiave').onclick = () => { mostraModoChiave(true); $('#lg-token').focus(); };
 $('#login-form').onsubmit = async e => {
   e.preventDefault();
-  S.token = $('#lg-token').value.trim(); S.repo = $('#lg-repo').value.trim();
-  const errore = $('#lg-errore'); errore.hidden = true;
+  const errore = $('#lg-errore'), b = $('button[type=submit]', e.target); errore.hidden = true; b.disabled = true;
   try {
-    await gh('');
+    if (modoChiave) { S.token = $('#lg-token').value.trim(); S.repo = $('#lg-repo').value.trim(); }
+    else {
+      if (!S.datiAccesso) throw new Error('Nome utente e password non sono ancora impostati: entra con la chiave GitHub');
+      b.textContent = 'Controllo…';
+      const d = await decifraAccesso(S.datiAccesso, $('#lg-utente').value, $('#lg-password').value);
+      S.token = d.token; S.repo = d.repo;
+    }
+    try { await gh(''); }
+    catch (x) {
+      if (x.status === 401 && !modoChiave) throw new Error('La chiave GitHub salvata è scaduta: entra con una chiave nuova (sotto) e reimposta la password in Impostazioni');
+      throw x;
+    }
     if ($('#lg-ricorda').checked) try { localStorage.setItem('sm-accesso', JSON.stringify({token: S.token, repo: S.repo})); } catch {}
+    $('#lg-password').value = '';
     await entra();
   } catch (x) {
-    errore.textContent = x.status === 401 ? 'Chiave non valida o scaduta' : x.status === 404 ? 'Repository non trovato, oppure la chiave non ha accesso a questo repository' : 'Errore: ' + x.message;
+    errore.textContent = x.status === 401 ? 'Chiave non valida o scaduta' : x.status === 404 ? 'Repository non trovato, oppure la chiave non ha accesso a questo repository' : x.message;
     errore.hidden = false;
   }
+  b.disabled = false; b.textContent = 'Entra';
 };
 const esci = () => { try { localStorage.removeItem('sm-accesso'); } catch {} location.hash = ''; location.reload(); };
 $('#btn-esci').onclick = esci;
@@ -864,10 +1222,18 @@ window.addEventListener('hashchange', () => { const h = location.hash.slice(1); 
 
 (async () => {
   let salvato = null; try { salvato = JSON.parse(localStorage.getItem('sm-accesso') || 'null'); } catch {}
+  const datiAccesso = leggiAccesso();
   if (salvato?.token) {
     S.token = salvato.token; S.repo = salvato.repo;
-    try { await gh(''); await entra(); return; } catch {}
+    try { await gh(''); S.accesso = !!(await datiAccesso); await entra(); return; } catch {}
   }
+  S.datiAccesso = await datiAccesso; S.accesso = !!S.datiAccesso;
+  if (!S.datiAccesso) {
+    mostraModoChiave(true);
+    $('#lg-nota').textContent = 'Primo accesso: entra con la chiave GitHub, poi in Impostazioni scegli nome utente e password.';
+    $('#lg-nota').hidden = false;
+  } else mostraModoChiave(false);
   $('#login').hidden = false;
+  (S.datiAccesso ? $('#lg-utente') : $('#lg-token')).focus();
 })();
 }
