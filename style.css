@@ -106,7 +106,7 @@ main{max-width:1180px;margin:0 auto;padding:32px 32px 80px}
 @media (max-width:900px){
   .app{grid-template-columns:minmax(0,1fr)}
   .lato{position:fixed;inset:auto 0 0 0;height:auto;flex-direction:row;padding:6px 6px calc(6px + env(safe-area-inset-bottom));border-right:0;border-top:1px solid var(--bordo);z-index:10;overflow:visible}
-  .lato .logo,.lato .selettore,.nav .sep,.lato .fondo,.nav [data-v=nuova]{display:none}
+  .lato .logo,.lato .selettore,.nav .sep,.lato .fondo,.nav [data-v=nuova],.nav [data-v=guida]{display:none}
   .nav{flex-direction:row;width:100%;justify-content:space-around}
   .nav button{flex-direction:column;gap:3px;font-size:10.5px;padding:6px 2px;align-items:center;flex:1;text-align:center}
   .nav button.attiva{background:transparent}
@@ -259,3 +259,34 @@ dialog::backdrop{background:rgba(10,12,18,.55);backdrop-filter:blur(2px)}
 .passi>li b:first-child{color:var(--ink)}
 .passi ul{margin:8px 0 0}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* progetti */
+.griglia-pj{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.card-pj{text-align:left;cursor:pointer;font:inherit;color:inherit;transition:border-color .15s,transform .15s}
+.card-pj:hover{border-color:var(--bordo2);transform:translateY(-1px)}
+.riga-av{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-bottom:6px}
+.riga-av b{color:var(--ink)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:3px 9px;border-radius:999px;background:var(--sup2);border:1px solid var(--bordo);color:var(--ink2)}
+.chip.ko{background:var(--ko-soft);color:var(--ko);border-color:transparent}
+.sel-chip{cursor:pointer;margin:0;font-weight:500}
+.sel-chip input{width:14px;height:14px;margin:0;accent-color:var(--acc)}
+.uptime{display:flex;gap:2px;height:26px;margin:4px 0 0}
+.uptime span{flex:1;border-radius:2px;opacity:.85}
+.checklist{display:flex;flex-direction:column}
+.ck{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--bordo);font-size:14px}
+.ck:last-child{border:0}
+.ck input{width:17px;height:17px;margin:0;accent-color:var(--acc)}
+.ck.fatto>span{text-decoration:line-through;color:var(--mute)}
+[data-elenco=scadenze] .ck,[data-elenco=link] .ck{grid-template-columns:minmax(0,1fr) auto}
+.aggiungi{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.aggiungi input{min-width:0;flex:1 1 150px}
+.aggiungi .btn{flex:none}
+.casella{padding:12px 0;border-bottom:1px solid var(--bordo)}
+.casella:last-child{border:0;padding-bottom:0}
+.mail{display:flex;justify-content:space-between;gap:12px;padding:6px 0;font-size:13.5px;border-bottom:1px dashed var(--bordo)}
+.mail:last-child{border:0}
+.mail span{color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mail b{font-weight:600;white-space:nowrap}
+.casella .mail{display:grid;grid-template-columns:minmax(0,38%) minmax(0,1fr)}
+.casella .mail b{overflow:hidden;text-overflow:ellipsis}

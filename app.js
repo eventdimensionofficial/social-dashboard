@@ -1366,6 +1366,268 @@ function collegaDrive(gia) {
   };
 }
 
+// ------------------------------------------------------------------ progetti
+const SEMAFORO = {verde: ['ok', 'Tutto ok'], giallo: ['warn', 'Da controllare'], rosso: ['ko', 'Problema']};
+const intestaProgetto = '# Progetto gestito dalla dashboard (scheda Progetti)\n';
+async function leggiProgetti() {
+  const el = await gh(`/contents/progetti?ref=main&t=${Date.now()}`).catch(e => { if (e.status === 404) return []; throw e; });
+  const dirs = el.filter(x => x.type === 'dir');
+  return (await Promise.all(dirs.map(async d => {
+    const [p, st] = await Promise.all([leggiFile(`progetti/${d.name}/progetto.yaml`), leggiFile(`progetti/${d.name}/stato.json`)]);
+    if (!p.testo) return null;
+    return {slug: d.name, dati: jsyaml.load(p.testo) || {}, sha: p.sha, stato: st.testo ? JSON.parse(st.testo) : null};
+  }))).filter(Boolean).sort((a, b) => (a.dati.nome || a.slug).localeCompare(b.dati.nome || b.slug));
+}
+async function salvaProgetto(pr, msg) {
+  pr.sha = await scriviFile(`progetti/${pr.slug}/progetto.yaml`, intestaProgetto + jsyaml.dump(pr.dati, {lineWidth: -1}), pr.sha, msg);
+}
+const avanzamento = d => { const t = d.traguardi || []; return t.length ? Math.round(t.filter(x => x.fatto).length / t.length * 100) : null; };
+const quandoBreve = s => s ? new Date(s).toLocaleString('it-IT', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) : '';
+const euro = n => (n || 0).toLocaleString('it-IT', {style: 'currency', currency: 'EUR'});
+
+VISTE.progetti = async el => {
+  el.innerHTML = `${intesta('Progetti', 'Stato, avanzamento e numeri di tutti i tuoi progetti', `<button class="btn primario" id="pj-nuovo">${icona('plus')}Nuovo progetto</button>`)}<div id="pj-elenco"><p class="mute">Carico…</p></div>`;
+  $('#pj-nuovo').onclick = nuovoProgetto;
+  const lista = S.progetti = await leggiProgetti();
+  $('#pj-elenco').innerHTML = lista.length ? `<div class="griglia-pj">${lista.map(pr => {
+    const st = pr.stato || {}, c = st.controlli || {}, av = avanzamento(pr.dati);
+    const [cls, txt] = SEMAFORO[st.semaforo] || ['', 'In attesa del primo controllo'];
+    const prossima = (c.scadenze?.elenco || []).find(x => x.giorni >= 0);
+    return `<button class="card card-pj" data-pj="${esc(pr.slug)}">
+      <div class="card-testa"><h3>${esc(pr.dati.nome || pr.slug)}</h3><span class="badge ${cls}">${txt}</span></div>
+      <p class="piccolo-t" style="margin:-6px 0 12px">${esc(pr.dati.dominio || pr.dati.sito || 'nessun dominio')}${pr.dati.fase ? ' · ' + esc(pr.dati.fase) : ''}</p>
+      ${av !== null ? `<div class="riga-av"><span>Avanzamento</span><b>${av}%</b></div><div class="barra"><span style="width:${av}%"></span></div>` : ''}
+      <div class="chips">
+        ${c.sito ? `<span class="chip ${c.sito.ok ? '' : 'ko'}">${c.sito.ok ? 'Online' : 'Offline'}${st.uptime_30 != null ? ' · ' + st.uptime_30 + '%' : ''}</span>` : ''}
+        ${c.email?.non_lette != null ? `<span class="chip">📧 ${c.email.non_lette}</span>` : ''}
+        ${c.visite?.settimana ? `<span class="chip">👥 ${c.visite.settimana.utenti}/sett</span>` : ''}
+        ${c.vendite?.oggi != null ? `<span class="chip">💶 ${euro(c.vendite.oggi)} oggi</span>` : ''}
+        ${prossima ? `<span class="chip ${prossima.giorni <= 7 ? 'ko' : ''}">⏰ ${esc(prossima.nome)} ${prossima.giorni}g</span>` : ''}
+        ${(pr.dati.cose_da_fare || []).filter(x => !x.fatto).length ? `<span class="chip">☑︎ ${(pr.dati.cose_da_fare || []).filter(x => !x.fatto).length} da fare</span>` : ''}
+      </div></button>`;
+  }).join('')}</div>` : `<div class="card"><div class="vuoto">Nessun progetto. Premi “Nuovo progetto” e inserisci nome e dominio: il resto si aggiunge dopo.</div></div>`;
+  $$('[data-pj]', el).forEach(b => b.onclick = () => { S.progetto = b.dataset.pj; vai('progetto'); });
+};
+
+function nuovoProgetto() {
+  apri(`<h2>Nuovo progetto</h2><p class="mute">Bastano nome e dominio: email, visite, vendite e il resto li aggiungi dopo da “Impostazioni”.</p>
+    <label>Nome<input id="np-nome" placeholder="es. Ticket Dimension"></label>
+    <label>Dominio<input id="np-dom" placeholder="es. ticketdimension.it" autocapitalize="none"></label>
+    <p class="aiuto-campo">Senza https:// e senza www.</p>
+    <p id="np-err" class="nota ko" hidden></p>
+    <div class="riga-btn"><span class="spazio"></span><button class="btn fantasma" data-chiudi>Annulla</button><button class="btn primario" id="np-ok">Crea</button></div>`);
+  $('#np-ok').onclick = async e => {
+    const nome = $('#np-nome').value.trim(), slug = slugify(nome);
+    const dom = $('#np-dom').value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
+    const err = m => { $('#np-err').textContent = m; $('#np-err').hidden = false; };
+    if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(slug)) return err('Scegli un nome di almeno 2 lettere');
+    if ((S.progetti || []).some(p => p.slug === slug)) return err('Esiste già un progetto con questo nome');
+    if (dom && !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(dom)) return err('Dominio non valido (es. ticketdimension.it)');
+    e.target.disabled = true;
+    try {
+      const pr = {slug, sha: null, dati: {nome, dominio: dom, sito: dom ? `https://${dom}` : '', fase: 'In corso', traguardi: [], cose_da_fare: [], scadenze: [], link: dom ? [{nome: 'Sito', url: `https://${dom}`}] : [], note: ''}};
+      await salvaProgetto(pr, `Dashboard: nuovo progetto ${slug}`);
+      pr.stato = null; (S.progetti ||= []).push(pr);
+      await avvia('progetti', {pagina: slug}).catch(() => {});
+      chiudi(); S.progetto = slug; avviso('Progetto creato: primo controllo in corso'); vai('progetto');
+    } catch (x) { err('Non riuscito: ' + x.message); e.target.disabled = false; }
+  };
+}
+
+function righeControlli(c) {
+  const ordine = ['sito', 'https', 'dominio', 'dns', 'posta', 'liste_nere', 'email', 'velocita', 'visite', 'google', 'vendite', 'link', 'scadenze'];
+  const voci = ordine.filter(k => c[k]);
+  if (!voci.length) return '<p class="piccolo-t">Nessun controllo ancora. Premi “Controlla ora”.</p>';
+  return `<ul class="controlli">${voci.map(k => { const x = c[k]; const stato = x.errore ? 'attesa' : x.ok ? 'ok' : 'ko';
+    return `<li class="${stato}"><span class="esito">${stato === 'ok' ? '✓' : stato === 'ko' ? '!' : '?'}</span><div><b>${esc(x.titolo || k)}</b><div>${esc(x.dettaglio || '')}${x.errore ? ' (controllo non riuscito)' : ''} · ${esc(quandoBreve(x.quando))}</div></div></li>`; }).join('')}</ul>`;
+}
+function grafUptime(st) {
+  const s = st?.storico_sito || {}; const giorni = Object.keys(s).sort().slice(-30);
+  if (!giorni.length) return '';
+  return `<div class="uptime">${giorni.map(g => { const [ok, tot] = s[g]; const p = tot ? ok / tot : 1; return `<span title="${g}: ${Math.round(p * 100)}%" style="background:${p >= 0.999 ? 'var(--ok)' : p >= 0.95 ? 'var(--warn)' : 'var(--ko)'}"></span>`; }).join('')}</div>
+    <p class="piccolo-t" style="margin-top:6px">Ultimi ${giorni.length} giorni · online ${st.uptime_30 ?? '—'}%</p>`;
+}
+function elencoModificabile(pr, campo, titolo, opz = {}) {
+  const voci = pr.dati[campo] || [];
+  return `<div class="card" data-elenco="${campo}">
+    <div class="card-testa"><h3>${titolo}</h3>${opz.pct != null ? `<span class="badge ok nodot">${opz.pct}%</span>` : ''}</div>
+    ${opz.pct != null ? `<div class="barra" style="margin-bottom:12px"><span style="width:${opz.pct}%"></span></div>` : ''}
+    <div class="checklist">${voci.map((v, i) => `<div class="ck ${v.fatto ? 'fatto' : ''}" data-i="${i}">
+      ${opz.data || opz.url ? '' : `<input type="checkbox" ${v.fatto ? 'checked' : ''} data-t>`}
+      <span>${esc(v.testo || v.nome || '')}${opz.data && v.data ? ` <span class="piccolo-t">· ${esc(new Date(v.data + 'T12:00').toLocaleDateString('it-IT'))}</span>` : ''}${v.url ? ` <a href="${esc(v.url)}" target="_blank" rel="noopener" class="piccolo-t">apri ↗</a>` : ''}</span>
+      <button class="btn piccolo fantasma" data-x title="Elimina">✕</button></div>`).join('') || '<p class="piccolo-t">Ancora niente.</p>'}</div>
+    <div class="aggiungi">${opz.url ? '<input data-n placeholder="Nome (es. Webmail)"><input data-u placeholder="https://…">' : opz.data ? '<input data-n placeholder="Cosa scade (es. Hosting Aruba)"><input data-d type="date">' : `<input data-n placeholder="${opz.segnaposto || 'Aggiungi…'}">`}<button class="btn piccolo" data-add>Aggiungi</button></div>
+  </div>`;
+}
+function collegaElenchi(el, pr) {
+  $$('[data-elenco]', el).forEach(box => {
+    const campo = box.dataset.elenco;
+    const salva = async msg => { try { await salvaProgetto(pr, msg); mostra(); } catch (x) { avviso('Non riuscito: ' + x.message, true); } };
+    $$('[data-i]', box).forEach(r => {
+      const i = +r.dataset.i;
+      $('[data-t]', r)?.addEventListener('change', e => { pr.dati[campo][i].fatto = e.target.checked; salva(`Progetto ${pr.slug}: ${campo}`); });
+      $('[data-x]', r).onclick = () => { pr.dati[campo].splice(i, 1); salva(`Progetto ${pr.slug}: tolto da ${campo}`); };
+    });
+    $('[data-add]', box).onclick = () => {
+      const n = $('[data-n]', box).value.trim(); if (!n) return avviso('Scrivi qualcosa', true);
+      const v = campo === 'link' ? {nome: n, url: $('[data-u]', box).value.trim()} : campo === 'scadenze' ? {nome: n, data: $('[data-d]', box).value} : {testo: n, fatto: false};
+      if (campo === 'scadenze' && !v.data) return avviso('Scegli la data', true);
+      if (campo === 'link' && !/^https?:\/\//.test(v.url)) return avviso('Il link deve iniziare con https://', true);
+      (pr.dati[campo] ||= []).push(v); salva(`Progetto ${pr.slug}: aggiunto a ${campo}`);
+    };
+  });
+}
+
+VISTE.progetto = async el => {
+  if (!S.progetti) S.progetti = await leggiProgetti();
+  const pr = S.progetti.find(p => p.slug === S.progetto);
+  if (!pr) return vai('progetti');
+  const d = pr.dati, st = pr.stato || {}, c = st.controlli || {};
+  const [cls, txt] = SEMAFORO[st.semaforo] || ['', 'In attesa del primo controllo'];
+  const av = avanzamento(d);
+  const em = c.email?.caselle || [];
+  el.innerHTML = `
+    <p style="margin:0 0 8px"><a href="#" id="pj-indietro">← Progetti</a></p>
+    ${intesta(esc(d.nome || pr.slug), `<span class="badge ${cls}">${txt}</span>${d.dominio ? `<a href="${esc(d.sito || 'https://' + d.dominio)}" target="_blank" rel="noopener">${esc(d.dominio)} ↗</a>` : ''}${st.aggiornato ? `<span>· controllato ${esc(quandoBreve(st.aggiornato))}</span>` : ''}`,
+      `<button class="btn" id="pj-imp">Impostazioni</button><button class="btn primario" id="pj-ora">Controlla ora</button>`)}
+    <div id="pj-attesa"></div>
+    <div class="kpi">
+      <div class="card"><span>Sito</span><b style="color:${c.sito ? (c.sito.ok ? 'var(--ok)' : 'var(--ko)') : 'inherit'}">${c.sito ? (c.sito.ok ? 'Online' : 'Offline') : '—'}</b></div>
+      <div class="card"><span>Email da leggere</span><b>${c.email?.non_lette ?? '—'}</b></div>
+      <div class="card"><span>${c.vendite ? 'Vendite oggi' : 'Visitatori 7 giorni'}</span><b>${c.vendite ? euro(c.vendite.oggi) : c.visite?.settimana?.utenti ?? '—'}</b></div>
+      <div class="card"><span>Avanzamento</span><b>${av ?? '—'}${av != null ? '%' : ''}</b></div>
+    </div>
+    <div class="griglia2">
+      <div class="colonna">
+        <div class="card"><h3>Controlli</h3>${grafUptime(st)}${righeControlli(c)}</div>
+        ${em.length ? `<div class="card"><h3>Email</h3>${em.map(x => `<div class="casella">
+          <div class="card-testa" style="margin-bottom:6px"><b>${esc(x.nome)}</b>${x.ok ? `<span class="piccolo-t">${x.non_lette} da leggere · ${x.da_rispondere} senza risposta</span>` : '<span class="badge ko">Errore</span>'}</div>
+          ${x.ok ? (x.ultime || []).map(m => `<div class="mail"><b>${esc(m.da.replace(/<.*>/, '').trim() || m.da)}</b><span>${esc(m.oggetto)}</span></div>`).join('') || '<p class="piccolo-t">Nessuna email da leggere 🎉</p>' : `<p class="piccolo-t errore">${esc(x.dettaglio)}</p>`}
+          ${x.webmail ? `<a class="btn piccolo" style="margin-top:8px" href="${esc(x.webmail)}" target="_blank" rel="noopener">Apri webmail</a>` : ''}</div>`).join('')}</div>` : ''}
+        ${c.visite || c.google || c.vendite || c.velocita ? `<div class="card"><h3>Numeri</h3><table class="tab">
+          ${c.visite?.oggi ? `<tr><td>Visitatori oggi / 7 giorni</td><td><b>${c.visite.oggi.utenti}</b> / ${c.visite.settimana.utenti}</td></tr><tr><td>Pagine viste (7 giorni)</td><td>${c.visite.settimana.pagine}</td></tr>` : ''}
+          ${c.google?.click != null ? `<tr><td>Click da Google (28 giorni)</td><td><b>${c.google.click}</b> · ${c.google.impressioni} impressioni</td></tr>` : ''}
+          ${c.vendite?.oggi != null ? `<tr><td>Vendite oggi</td><td><b>${euro(c.vendite.oggi)}</b> · ${c.vendite.ordini_oggi} ordini</td></tr><tr><td>Vendite 7 giorni</td><td>${euro(c.vendite.settimana)} · ${c.vendite.ordini_settimana} ordini</td></tr>` : ''}
+          ${c.velocita?.punteggio != null ? `<tr><td>Velocità da telefono</td><td><b>${c.velocita.punteggio}</b>/100</td></tr>` : ''}
+          </table>${c.google?.ricerche?.length ? `<p class="piccolo-t" style="margin:12px 0 4px">Ricerche principali</p>${c.google.ricerche.map(q => `<div class="mail"><span>${esc(q.query)}</span><b>${q.click} click</b></div>`).join('')}` : ''}</div>` : ''}
+        ${c.link?.rotti?.length ? `<div class="card"><h3>Link rotti</h3>${c.link.rotti.map(l => `<div class="mail"><span style="overflow-wrap:anywhere">${esc(l.link)}</span><b>${l.codice || 'errore'}</b></div>`).join('')}</div>` : ''}
+      </div>
+      <div class="colonna">
+        <div class="card"><h3>Fase</h3><div class="aggiungi" style="margin:0"><input id="pj-fase" value="${esc(d.fase || '')}" placeholder="es. Sviluppo, Lancio, Attivo"><button class="btn piccolo" id="pj-fase-ok">Salva</button></div></div>
+        ${elencoModificabile(pr, 'traguardi', 'Avanzamento', {pct: av ?? 0, segnaposto: 'Nuovo traguardo (es. Sito online)'})}
+        ${elencoModificabile(pr, 'cose_da_fare', 'Cose da fare', {segnaposto: 'Cosa c\'è da fare'})}
+        ${elencoModificabile(pr, 'scadenze', 'Scadenze', {data: true})}
+        ${elencoModificabile(pr, 'link', 'Link rapidi', {url: true})}
+        <div class="card"><h3>Pagine social</h3><div class="chips">${S.pagine.map(p => `<label class="chip sel-chip"><input type="checkbox" data-pg="${esc(p.slug)}" ${(d.pagine_social || []).includes(p.slug) ? 'checked' : ''}> ${esc(p.dati.nome || p.slug)}</label>`).join('') || '<span class="piccolo-t">Nessuna pagina</span>'}</div></div>
+        <div class="card"><h3>Note</h3><textarea id="pj-note" placeholder="Appunti sul progetto">${esc(d.note || '')}</textarea><div class="riga-btn" style="margin-top:10px"><button class="btn piccolo" id="pj-note-ok">Salva note</button></div></div>
+      </div>
+    </div>`;
+  $('#pj-indietro').onclick = e => { e.preventDefault(); vai('progetti'); };
+  $('#pj-imp').onclick = () => impostazioniProgetto(pr);
+  $('#pj-ora').onclick = e => controllaProgetto(pr, e.target);
+  $('#pj-fase-ok').onclick = async () => { d.fase = $('#pj-fase').value.trim(); try { await salvaProgetto(pr, `Progetto ${pr.slug}: fase`); avviso('Salvato'); } catch (x) { avviso(x.message, true); } };
+  $('#pj-note-ok').onclick = async () => { d.note = $('#pj-note').value; try { await salvaProgetto(pr, `Progetto ${pr.slug}: note`); avviso('Note salvate'); } catch (x) { avviso(x.message, true); } };
+  $$('[data-pg]', el).forEach(i => i.onchange = async () => {
+    d.pagine_social = $$('[data-pg]', el).filter(x => x.checked).map(x => x.dataset.pg);
+    try { await salvaProgetto(pr, `Progetto ${pr.slug}: pagine social`); } catch (x) { avviso(x.message, true); }
+  });
+  collegaElenchi(el, pr);
+};
+
+async function controllaProgetto(pr, b) {
+  b.disabled = true; const box = $('#pj-attesa');
+  box.innerHTML = '<p class="nota"><span class="gira"></span> Controllo in corso: di solito 1-2 minuti.</p>';
+  const inizio = new Date(Date.now() - 60e3);
+  try { await avvia('progetti', {pagina: pr.slug}); } catch (x) { box.innerHTML = `<p class="nota ko">${esc(x.message)}</p>`; b.disabled = false; return; }
+  for (let i = 0; i < 30; i++) {
+    await new Promise(z => setTimeout(z, 8000));
+    const f = await leggiFile(`progetti/${pr.slug}/stato.json`).catch(() => ({testo: null}));
+    const st = f.testo ? JSON.parse(f.testo) : null;
+    if (st && new Date(st.aggiornato) >= inizio) { pr.stato = st; avviso('Controllo completato'); if (S.vista === 'progetto') mostra(); return; }
+  }
+  box.innerHTML = '<p class="nota warn">Il motore è occupato: il risultato arriverà a breve, ricarica tra qualche minuto.</p>'; b.disabled = false;
+}
+
+function impostazioniProgetto(pr) {
+  const d = pr.dati, email = S.motore.drive_email || "l'account del bot";
+  const caselle = (d.email || []).map(x => ({...x}));
+  const rigaCasella = (x, i) => `<div class="card" style="padding:14px;margin-top:10px" data-c="${i}">
+    <div class="due"><label>Nome<input data-k="nome" value="${esc(x.nome || '')}" placeholder="es. Info"></label>
+    <label>Tipo<select data-k="tipo"><option value="imap" ${x.tipo !== 'gmail' ? 'selected' : ''}>Webmail del dominio (IMAP)</option><option value="gmail" ${x.tipo === 'gmail' ? 'selected' : ''}>Gmail</option></select></label></div>
+    <div class="due"><label>Indirizzo email<input data-k="utente" value="${esc(x.utente || '')}" autocapitalize="none" placeholder="info@dominio.it"></label>
+    <label>Server IMAP<input data-k="server" value="${esc(x.server || '')}" placeholder="${x.tipo === 'gmail' ? 'imap.gmail.com' : 'es. imaps.aruba.it'}"></label></div>
+    <div class="due"><label>Password${x.segreto ? ' (salvata: lascia vuoto per non cambiarla)' : ''}<input data-k="password" type="password" autocomplete="off" placeholder="${x.tipo === 'gmail' ? 'password per le app' : 'password della casella'}"></label>
+    <label>Link webmail (facoltativo)<input data-k="webmail" value="${esc(x.webmail || '')}" placeholder="https://webmail.aruba.it"></label></div>
+    <div class="riga-btn" style="margin-top:8px"><button class="btn piccolo pericolo" data-rimuovi type="button">Rimuovi casella</button></div></div>`;
+  apri(`<h2>Impostazioni · ${esc(d.nome)}</h2>
+    <h3 style="margin-top:18px">Sito</h3>
+    <div class="due"><label>Nome<input id="ip-nome" value="${esc(d.nome || '')}"></label><label>Dominio<input id="ip-dom" value="${esc(d.dominio || '')}" autocapitalize="none"></label></div>
+    <label>Indirizzo del sito<input id="ip-sito" value="${esc(d.sito || '')}" placeholder="https://…"></label>
+    <label>Pagine importanti da controllare (una per riga: percorso | scritta che deve esserci)<textarea id="ip-pagine" style="min-height:70px" placeholder="/biglietti | Acquista&#10;/contatti | Scrivici">${esc((d.pagine_importanti || []).map(x => `${x.url} | ${x.testo || ''}`).join('\n'))}</textarea></label>
+    <div class="due"><label>Scadenza dominio (se non si trova da sola)<input id="ip-scad" type="date" value="${esc(d.scadenza_dominio || '')}"></label><label>Selettore DKIM (facoltativo)<input id="ip-dkim" value="${esc(d.dkim_selettore || '')}" placeholder="es. default, google"></label></div>
+    <label>Canale ntfy per gli avvisi (vuoto = quello di Riviera Xperience)<input id="ip-ntfy" value="${esc(d.ntfy || '')}"></label>
+    <h3 style="margin-top:22px">Email</h3>
+    <p class="piccolo-t">Il motore legge solo mittente e oggetto delle email da leggere, senza segnarle come lette. Per Gmail serve una <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">password per le app</a> (richiede la verifica in due passaggi). Le password vengono cifrate.</p>
+    <div id="ip-caselle">${caselle.map(rigaCasella).join('')}</div>
+    <div class="riga-btn" style="margin-top:10px"><button class="btn piccolo" type="button" id="ip-add-casella">Aggiungi casella</button></div>
+    <h3 style="margin-top:22px">Visite, Google e vendite (facoltativi)</h3>
+    <p class="piccolo-t">Per Analytics e Search Console aggiungi come utente (Visualizzatore) l'account del bot:</p>${copiabile(email)}
+    <div class="due"><label>ID proprietà Google Analytics 4<input id="ip-ga" value="${esc(d.analytics_property || '')}" placeholder="es. 412345678"></label>
+    <label>Proprietà Search Console<input id="ip-sc" value="${esc(d.search_console || '')}" placeholder="sc-domain:dominio.it"></label></div>
+    <label>Chiave Stripe con permessi di sola lettura${d.stripe_segreto ? ' (salvata: lascia vuoto per non cambiarla)' : ''}<input id="ip-stripe" type="password" autocomplete="off" placeholder="rk_live_…"></label>
+    <p id="ip-err" class="nota ko" hidden></p>
+    <div class="riga-btn"><button class="btn pericolo" type="button" id="ip-elimina">Elimina progetto</button><span class="spazio"></span><button class="btn fantasma" data-chiudi>Annulla</button><button class="btn primario" id="ip-salva">Salva</button></div>`);
+  collegaCopia($('#modale-corpo'));
+  const leggiCaselle = () => $$('#ip-caselle [data-c]').map(box => Object.fromEntries($$('[data-k]', box).map(i => [i.dataset.k, i.value.trim()])));
+  const ridisegna = () => { $('#ip-caselle').innerHTML = caselle.map(rigaCasella).join(''); collegaRimuovi(); };
+  const collegaRimuovi = () => $$('#ip-caselle [data-rimuovi]').forEach((b, i) => b.onclick = () => { Object.assign(caselle, leggiCaselle().map((v, j) => ({...caselle[j], ...v}))); caselle.splice(i, 1); ridisegna(); });
+  collegaRimuovi();
+  $('#ip-add-casella').onclick = () => { leggiCaselle().forEach((v, j) => Object.assign(caselle[j], v)); caselle.push({tipo: 'imap'}); ridisegna(); };
+  $('#ip-elimina').onclick = async () => {
+    if (!await conferma(`Eliminare “${d.nome}”?`, 'Si tolgono impostazioni e storico del progetto dalla dashboard. Il sito e le email non vengono toccati.')) return;
+    try {
+      for (const f of ['progetto.yaml', 'stato.json']) {
+        const r = await leggiFile(`progetti/${pr.slug}/${f}`);
+        if (r.sha) await gh(`/contents/progetti/${pr.slug}/${f}`, {method: 'DELETE', body: JSON.stringify({message: `Dashboard: elimina progetto ${pr.slug}`, sha: r.sha, branch: 'main'})});
+      }
+      S.progetti = null; avviso('Progetto eliminato'); vai('progetti');
+    } catch (x) { avviso('Non riuscito: ' + x.message, true); }
+  };
+  $('#ip-salva').onclick = async e => {
+    const err = m => { $('#ip-err').textContent = m; $('#ip-err').hidden = false; };
+    const nuove = leggiCaselle();
+    for (const c of nuove) if (c.utente && !/^\S+@\S+\.\S+$/.test(c.utente)) return err(`Indirizzo email non valido: ${c.utente}`);
+    e.target.disabled = true;
+    try {
+      const SL = pr.slug.toUpperCase().replace(/-/g, '_');
+      const em = [];
+      for (const [i, c] of nuove.entries()) {
+        if (!c.utente) continue;
+        const vecchia = caselle[i] || {};
+        const segretoNome = vecchia.segreto || `EMAIL_${SL}_${casuale(4).toUpperCase()}`;
+        if (c.password) await salvaSegreto(segretoNome, c.password);
+        else if (!vecchia.segreto) throw new Error(`Manca la password di ${c.utente}`);
+        em.push({nome: c.nome || c.utente, tipo: c.tipo, utente: c.utente, server: c.server || (c.tipo === 'gmail' ? 'imap.gmail.com' : ''), porta: 993, segreto: segretoNome, webmail: c.webmail || (c.tipo === 'gmail' ? 'https://mail.google.com' : '')});
+      }
+      const stripe = $('#ip-stripe').value.trim();
+      if (stripe) { d.stripe_segreto = d.stripe_segreto || `STRIPE_${SL}`; await salvaSegreto(d.stripe_segreto, stripe); }
+      Object.assign(d, {
+        nome: $('#ip-nome').value.trim() || d.nome,
+        dominio: $('#ip-dom').value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, ''),
+        sito: $('#ip-sito').value.trim(),
+        pagine_importanti: $('#ip-pagine').value.split('\n').map(r => r.split('|').map(x => x.trim())).filter(r => r[0]).map(([url, testo]) => ({url, testo: testo || ''})),
+        scadenza_dominio: $('#ip-scad').value || undefined, dkim_selettore: $('#ip-dkim').value.trim() || undefined,
+        ntfy: $('#ip-ntfy').value.trim() || undefined, email: em,
+        analytics_property: $('#ip-ga').value.trim().replace(/^properties\//, '') || undefined, search_console: $('#ip-sc').value.trim() || undefined,
+      });
+      Object.keys(d).forEach(k => d[k] === undefined && delete d[k]);
+      await salvaProgetto(pr, `Dashboard: impostazioni progetto ${pr.slug}`);
+      chiudi(); avviso('Salvato: controllo il progetto…'); mostra();
+      controllaProgetto(pr, $('#pj-ora'));
+    } catch (x) { err('Non riuscito: ' + x.message); e.target.disabled = false; }
+  };
+}
+
 // ------------------------------------------------------------------ guida
 VISTE.guida = async el => {
   const email = S.motore.drive_email || "l'indirizzo dell'account di servizio Google";
@@ -1422,6 +1684,17 @@ VISTE.guida = async el => {
     <li><b>Pubblicazione diretta (più avanti).</b> Nella pagina dell'app su TikTok for Developers premi <b>Submit for review</b>, con un breve video che mostra la dashboard mentre programma un video. Quando TikTok approva, usa le chiavi di produzione: “Cambia app” nel riquadro TikTok, poi ricollega il profilo e scegli <b>Diretta</b>.</li>
   </ol>
 
+  <h2>Progetti</h2>
+  <p>Nella scheda <a href="#" data-vai="progetti">Progetti</a> tieni sotto controllo i tuoi progetti (Event Dimension, Ticket Dimension…). Crei il progetto con nome e dominio, poi da <b>Impostazioni</b> aggiungi quello che serve:</p>
+  <ul>
+    <li><b>Subito, senza password</b>: sito online (ogni 30 minuti), pagine importanti con la scritta che deve esserci, certificato HTTPS, scadenza del dominio, DNS, configurazione della posta (SPF, DMARC, MX) e liste nere anti-spam (ogni giorno), velocità (ogni giorno), link rotti (ogni settimana).</li>
+    <li><b>Email</b>: per ogni casella (webmail del dominio o Gmail) vedi le email da leggere con mittente e oggetto, e quelle senza risposta. Per Gmail serve una password per le app.</li>
+    <li><b>Visite e Google</b>: aggiungi l'account del bot come Visualizzatore in Google Analytics e in Search Console, poi incolla ID proprietà e nome proprietà.</li>
+    <li><b>Vendite</b>: chiave Stripe di sola lettura (Stripe → Sviluppatori → Chiavi API → Crea chiave con restrizioni → Charges: Read).</li>
+    <li><b>Organizzazione</b>: fase, traguardi (calcolano l'avanzamento in %), cose da fare, scadenze con promemoria, link rapidi, pagine social collegate e note.</li>
+  </ul>
+  <p>Gli avvisi su ntfy arrivano solo quando cambia qualcosa: sito giù o di nuovo su, nuova email, certificato o dominio in scadenza, DNS cambiati, link rotti, liste nere, scadenze vicine. Il lunedì mattina arriva il riepilogo di tutti i progetti. I controlli girano dalle 8 alle 23, insieme ai giri del bot.</p>
+
   <h2>Video per l'editing</h2>
   <ol class="passi">
     <li><b>Collega Google Drive</b> (una volta sola): scheda <a href="#" data-vai="video">Video</a> → “Collega Google Drive” e segui i 5 passi. Nel tuo Drive compare la cartella <b>Video Claude</b>.</li>
@@ -1458,8 +1731,8 @@ function conferma(titolo, testo) {
 }
 async function mostra() {
   const el = $('#vista');
-  $$('#schede button').forEach(b => b.classList.toggle('attiva', b.dataset.v === S.vista));
-  if (!S.pagine.length && !['nuova', 'guida', 'video'].includes(S.vista)) { el.innerHTML = `${intesta('Nessuna pagina')}<p>Crea la prima da “Nuova pagina”.</p>`; return; }
+  $$('#schede button').forEach(b => b.classList.toggle('attiva', b.dataset.v === S.vista || (S.vista === 'progetto' && b.dataset.v === 'progetti')));
+  if (!S.pagine.length && !['nuova', 'guida', 'video', 'progetti', 'progetto'].includes(S.vista)) { el.innerHTML = `${intesta('Nessuna pagina')}<p>Crea la prima da “Nuova pagina”.</p>`; return; }
   try { await VISTE[S.vista](el); } catch (e) { el.innerHTML = `<p class="nota ko">Errore: ${esc(e.message)}</p>`; }
   window.scrollTo(0, 0);
 }
