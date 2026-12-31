@@ -1149,36 +1149,53 @@ async function nelRamoInbox(id, parti) {
     } catch (e) { if (t >= 4) throw e; await new Promise(r => setTimeout(r, 1500)); }
   }
 }
-async function caricaVideo(file, nota, avanzamento) {
+async function caricaVideo(files, nota, formato, avanzamento) {
   const id = idVideo(), path = `video/coda/${id}.json`;
-  let voce = {id, tipo: 'file', nome: file.name, dimensione: file.size, nota, stato: 'caricamento', creato: new Date().toISOString()};
-  let sha = await scriviFile(path, JSON.stringify(voce, null, 1) + '\n', null, `Video: carico ${file.name}`);
-  const parti = [], n = Math.ceil(file.size / PEZZO);
-  for (let i = 0; i < n; i++) {
-    const dati = await aBase64(file.slice(i * PEZZO, (i + 1) * PEZZO));
-    let r;
-    for (let t = 0; ; t++) { try { r = await gh('/git/blobs', {method: 'POST', body: JSON.stringify({content: dati, encoding: 'base64'})}); break; } catch (e) { if (t >= 2) throw e; await new Promise(z => setTimeout(z, 2000)); } }
-    parti.push(r.sha); avanzamento((i + 1) / n);
+  const totale = files.reduce((a, f) => a + f.size, 0);
+  let voce = {id, tipo: 'file', formato, nome: files[0].name, dimensione: totale, nota, stato: 'caricamento', creato: new Date().toISOString(),
+    allegati: files.map(f => ({nome: f.name, dimensione: f.size, parti: []}))};
+  const sha = await scriviFile(path, JSON.stringify(voce, null, 1) + '\n', null, `Video: carico ${files[0].name}`);
+  const tutte = []; let fatto = 0;
+  for (const [k, file] of files.entries()) {
+    const n = Math.ceil(file.size / PEZZO);
+    for (let i = 0; i < n; i++) {
+      const dati = await aBase64(file.slice(i * PEZZO, (i + 1) * PEZZO));
+      let r;
+      for (let t = 0; ; t++) { try { r = await gh('/git/blobs', {method: 'POST', body: JSON.stringify({content: dati, encoding: 'base64'})}); break; } catch (e) { if (t >= 2) throw e; await new Promise(z => setTimeout(z, 2000)); } }
+      voce.allegati[k].parti.push(r.sha); tutte.push(r.sha);
+      fatto += Math.min(PEZZO, file.size - i * PEZZO); avanzamento(fatto / totale);
+    }
   }
-  await nelRamoInbox(id, parti);
-  voce = {...voce, parti, stato: 'in_attesa'};
-  await scriviFile(path, JSON.stringify(voce, null, 1) + '\n', sha, `Video: ${file.name} pronto`);
+  await nelRamoInbox(id, tutte);
+  voce = {...voce, stato: 'in_attesa'};
+  await scriviFile(path, JSON.stringify(voce, null, 1) + '\n', sha, `Video: ${files[0].name} pronto`);
 }
 async function salvaVoceVideo(v, msg) {
   const {_sha, ...dati} = v;
   return scriviFile(`video/coda/${v.id}.json`, JSON.stringify(dati, null, 1) + '\n', _sha, msg);
 }
+const FORMATI_V = {reel: 'Video verticale (Reel / TikTok)', post: 'Post statico', carosello: 'Carosello', storia: 'Storia'};
 function richiestaEditing(v) {
-  const nome = v.nome_drive || v.nome;
-  const note = v.nota ? `\nNote per il montaggio: ${v.nota}` : '';
-  if (v.link_pubblico) return `Monta questo video in Canva, come al solito.
-1. Importa in Canva il video da questo link pubblico (upload-asset-from-url), con nome "${nome}":
-${v.link_pubblico}
-2. Crea un video verticale 9:16 con questo video come base.
-3. Aggiungi sopra le scritte, le emoji e lo stile che usiamo di solito.${note}
-4. Quando hai finito dammi il link del design Canva, così lo controllo ed esporto l'MP4.`;
-  return `Monta in Canva il file "${nome}" che trovi su Google Drive nella cartella "Video Claude", come al solito.${note}
-Quando hai finito dammi il link del design Canva.`;
+  const files = v.files?.length ? v.files : (v.drive_link ? [{nome: v.nome_drive || v.nome, link_pubblico: v.link_pubblico, tipo: /\.(mp4|mov)$/i.test(v.nome_drive || v.nome || '') ? 'video' : 'immagine'}] : []);
+  const note = v.nota ? `\nNote: ${v.nota}` : '';
+  const conLink = files.filter(f => f.link_pubblico);
+  const formato = v.formato || (files.some(f => f.tipo === 'video') ? 'reel' : files.length > 1 ? 'carosello' : 'post');
+  const elenco = conLink.map((f, i) => `${conLink.length > 1 ? `${i + 1}) ` : ''}${f.nome}: ${f.link_pubblico}`).join('\n');
+  const importa = conLink.length
+    ? `1. Importa in Canva ${conLink.length > 1 ? 'questi file' : 'questo file'} dai link pubblici (upload-asset-from-url):\n${elenco}`
+    : `1. Prendi da Google Drive, cartella "Video Claude", ${files.length > 1 ? 'i file' : 'il file'} ${files.map(f => `"${f.nome}"`).join(', ')}.`;
+  const cosa = {
+    reel: `2. Crea un video verticale 9:16 (1080×1920) con il video come base.\n3. Aggiungi sopra le scritte, le emoji e lo stile che usiamo di solito.`,
+    post: `2. Crea un post Instagram statico 4:5 (1080×1350), senza video: parti dalla grafica importata e rifalla o modificala nel nostro stile (testi, colori, logo).\n3. Se la grafica è di altri, usala solo come spunto: rifai testi e impaginazione da zero.`,
+    carosello: `2. Crea un carosello Instagram 4:5 (1080×1350), una pagina per ogni immagine, nello stesso ordine, con uno stile coerente su tutte le pagine.\n3. Se le grafiche sono di altri, usale solo come spunto: rifai testi e impaginazione da zero.`,
+    storia: files.some(f => f.tipo === 'video')
+      ? `2. Crea una storia video 9:16 (1080×1920) con il video come base, con scritte ed emoji nel nostro stile.`
+      : `2. Crea una storia statica 9:16 (1080×1920) nel nostro stile, lasciando libera la zona in alto e in basso per gli sticker.`,
+  }[formato];
+  return `Fammi ${({reel: 'questo video', post: 'questo post', carosello: 'questo carosello', storia: 'questa storia'})[formato]} in Canva, come al solito.
+${importa}
+${cosa}${note}
+4. Quando hai finito dammi il link del design Canva, così lo controllo ed esporto ${formato === 'reel' || (formato === 'storia' && files.some(f => f.tipo === 'video')) ? "l'MP4" : 'le immagini'}.`;
 }
 
 VISTE.video = async el => {
@@ -1187,25 +1204,27 @@ VISTE.video = async el => {
   const collegato = segreti.includes('VIDEO_PONTE');
   el.innerHTML = `${intesta('Video', collegato ? `<span class="badge ok">Google Drive collegato</span>${ponte?.account ? `<span>${esc(ponte.account)}</span>` : ''}` : '<span class="badge warn">Google Drive da collegare</span>',
       `${ponte?.cartella_url ? `<a class="btn" href="${esc(ponte.cartella_url)}" target="_blank" rel="noopener">Apri cartella Drive</a>` : ''}<button class="btn" id="vd-collega">${collegato ? 'Impostazioni' : 'Collega Google Drive'}</button>`)}
-    <p class="piccolo-t" style="margin-top:-12px">I video finiscono nella cartella <b>Video Claude</b> del tuo Google Drive. Poi premi “Copia per Canva” e incolla la richiesta nella tua chat per l'editing: Claude importa il video in Canva e lo monta.</p>
+    <p class="piccolo-t" style="margin-top:-12px">I video finiscono nella cartella <b>Video Claude</b> del tuo Google Drive. Poi premi “Copia per Canva” e incolla la richiesta nella tua chat per l'editing: Claude importa video o grafiche in Canva e li rifà come reel, post, carosello o storia.</p>
     ${collegato ? '' : '<p class="nota warn">Prima di tutto collega Google Drive (una volta sola, 3 minuti): premi “Collega Google Drive”.</p>'}
     <div id="vd-avviso"></div>
     <div class="griglia2 pari">
       <div class="card">
-        <h3>Carica video o audio</h3>
-        <p class="piccolo-t">MP4, MOV, MP3… dal telefono o dal computer.</p>
-        <label>File<input type="file" id="vd-file" accept="video/*,audio/*,.mp4,.mov,.mp3,.m4a,.wav" multiple></label>
+        <h3>Carica video, foto o audio</h3>
+        <p class="piccolo-t">MP4, MOV, JPG, PNG, MP3… dal telefono o dal computer. Per un carosello scegli più foto insieme.</p>
+        <label>File<input type="file" id="vd-file" accept="video/*,image/*,audio/*,.mp4,.mov,.jpg,.jpeg,.png,.webp,.heic,.mp3,.m4a,.wav" multiple></label>
+        <label>Cosa vuoi ottenere<select id="vd-formato-f">${Object.entries(FORMATI_V).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
         <label>Note per l'editing (facoltative)<input id="vd-nota-f" placeholder="es. video per i pacchetti Monegros, scritte ironiche"></label>
         <div id="vd-prog"></div>
         <div class="riga-btn"><button class="btn primario" id="vd-carica">Carica</button></div>
       </div>
       <div class="card">
         <h3>Scarica da link</h3>
-        <p class="piccolo-t">TikTok, Reel di Instagram, YouTube Shorts: incolla il link e il video viene scaricato su Drive.</p>
-        <label>Link<input id="vd-link" inputmode="url" placeholder="https://www.tiktok.com/@…/video/…"></label>
+        <p class="piccolo-t">Reel, post (anche caroselli), storie, TikTok video e foto, YouTube Shorts: incolla il link e finisce su Drive.</p>
+        <label>Link<input id="vd-link" inputmode="url" placeholder="https://www.instagram.com/p/…  oppure  https://www.tiktok.com/@…/video/…"></label>
+        <label>Cosa vuoi ottenere<select id="vd-formato-l">${Object.entries(FORMATI_V).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
         <label>Note per l'editing (facoltative)<input id="vd-nota-l" placeholder="es. usalo come base, togli la scritta originale"></label>
         <div class="riga-btn"><button class="btn primario" id="vd-scarica">Salva e scarica</button></div>
-        <p class="aiuto-campo">Usa video tuoi o di cui hai i diritti, oppure come spunto: ripubblicare video di altri può violare il loro copyright.</p>
+        <p class="aiuto-campo">Le storie di Instagram e molti post si scaricano solo con i cookie di Instagram (Impostazioni in alto). Usa contenuti tuoi o di cui hai i diritti, oppure come spunto: ripubblicare quelli di altri può violare il loro copyright.</p>
       </div>
     </div>
     <div class="card" style="margin-top:20px">
@@ -1224,12 +1243,12 @@ VISTE.video = async el => {
       const [cls, txt] = STATI_VIDEO[v.stato] || ['', v.stato];
       const quando = new Date(v.creato).toLocaleString('it-IT', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
       return `<div class="voce voce-video" data-v="${esc(v.id)}">
-        <div class="mini vuota">${v.tipo === 'link' ? 'link' : /\.(mp3|m4a|wav)$/i.test(v.nome || '') ? 'audio' : 'video'}</div>
+        <div class="mini vuota">${v.formato ? ({reel: 'video', post: 'post', carosello: 'caros.', storia: 'storia'})[v.formato] : v.tipo === 'link' ? 'link' : 'file'}</div>
         <div><div class="tit">${esc(v.nome_drive || v.nome || v.url)}</div>
-          <div class="sotto"><span class="badge ${cls}">${txt}</span><span>${esc(quando)}</span>${v.dimensione ? `<span>${pesoLeggibile(v.dimensione)}</span>` : ''}${v.nota ? `<span title="${esc(v.nota)}">📝 ${esc(v.nota.slice(0, 40))}${v.nota.length > 40 ? '…' : ''}</span>` : ''}</div>
+          <div class="sotto"><span class="badge ${cls}">${txt}</span>${v.files?.length > 1 ? `<span>${v.files.length} file</span>` : ''}<span>${esc(quando)}</span>${v.dimensione ? `<span>${pesoLeggibile(v.dimensione)}</span>` : ''}${v.nota ? `<span title="${esc(v.nota)}">📝 ${esc(v.nota.slice(0, 40))}${v.nota.length > 40 ? '…' : ''}</span>` : ''}</div>
           ${v.errore && v.stato === 'errore' ? `<div class="piccolo-t errore" style="margin-top:4px">${esc(v.errore)}</div>` : ''}</div>
         <div class="azioni">
-          ${v.drive_link ? `<a class="btn piccolo" href="${esc(v.drive_link)}" target="_blank" rel="noopener">Apri</a><button class="btn piccolo ${v.link_pubblico ? 'primario' : ''}" data-a="copia" title="${v.link_pubblico ? 'Richiesta per Canva con il link del video' : 'Manca il link per Canva'}">Copia per Canva</button>` : ''}
+          ${v.drive_link ? `<a class="btn piccolo" href="${esc(v.drive_link)}" target="_blank" rel="noopener">Apri</a><button class="btn piccolo ${v.link_pubblico ? 'primario' : ''}" data-a="copia" title="${v.link_pubblico ? 'Richiesta per Canva con i link dei file' : 'Manca il link per Canva'}">Copia per Canva</button>` : ''}
           ${v.stato === 'errore' && (v.tipo === 'link' || v.parti?.length) ? '<button class="btn piccolo" data-a="riprova">Riprova</button>' : ''}
           <button class="btn piccolo fantasma" data-a="elimina" title="Toglie dalla coda (il file su Drive resta)">✕</button>
         </div></div>`;
@@ -1250,6 +1269,8 @@ VISTE.video = async el => {
     });
   };
   $('#vd-aggiorna').onclick = disegna;
+  $('#vd-link').oninput = e => { const u = e.target.value; const f = /\/stories\//.test(u) ? 'storia' : /instagram\.com\/p\/|\/photo\//.test(u) ? 'post' : /reel|video|shorts|youtu/.test(u) ? 'reel' : null; if (f) $('#vd-formato-l').value = f; };
+  $('#vd-file').onchange = e => { const fs = [...e.target.files]; if (!fs.length) return; $('#vd-formato-f').value = fs.some(f => f.type.startsWith('video')) ? 'reel' : fs.length > 1 ? 'carosello' : 'post'; };
   $('#vd-scarica').onclick = async e => {
     const url = $('#vd-link').value.trim();
     if (!/^https?:\/\/\S+\.\S+/.test(url)) return avviso('Incolla un link valido', true);
@@ -1257,7 +1278,7 @@ VISTE.video = async el => {
     e.target.disabled = true;
     try {
       const id = idVideo();
-      await scriviFile(`video/coda/${id}.json`, JSON.stringify({id, tipo: 'link', url, nota: $('#vd-nota-l').value.trim(), stato: 'in_attesa', creato: new Date().toISOString()}, null, 1) + '\n', null, `Video: scarica ${url}`);
+      await scriviFile(`video/coda/${id}.json`, JSON.stringify({id, tipo: 'link', url, formato: $('#vd-formato-l').value, nota: $('#vd-nota-l').value.trim(), stato: 'in_attesa', creato: new Date().toISOString()}, null, 1) + '\n', null, `Video: scarica ${url}`);
       await avviaVideo();
       $('#vd-link').value = ''; $('#vd-nota-l').value = '';
       avviso('Salvato: tra 1-3 minuti il video è su Drive'); disegna();
@@ -1269,11 +1290,14 @@ VISTE.video = async el => {
     if (!files.length) return avviso('Scegli almeno un file', true);
     if (!collegato) return collegaDrive(false);
     if (files.some(f => !f.size)) return avviso('Uno dei file è vuoto', true);
-    e.target.disabled = true; const prog = $('#vd-prog'); const nota = $('#vd-nota-f').value.trim();
+    e.target.disabled = true; const prog = $('#vd-prog'); const nota = $('#vd-nota-f').value.trim(), formato = $('#vd-formato-f').value;
     try {
-      for (const [i, f] of files.entries()) {
-        const riga = pct => prog.innerHTML = `<p class="piccolo-t" style="margin:12px 0 6px">${files.length > 1 ? `${i + 1}/${files.length} · ` : ''}${esc(f.name)} · ${pesoLeggibile(f.size)} · ${Math.round(pct * 100)}%</p><div class="barra"><span style="width:${Math.round(pct * 100)}%"></span></div>`;
-        riga(0); await caricaVideo(f, nota, riga);
+      // carosello: tutte le foto in un'unica richiesta; altrimenti una richiesta per file
+      const gruppi = formato === 'carosello' ? [files] : files.map(f => [f]);
+      for (const [i, g] of gruppi.entries()) {
+        const peso = g.reduce((a, f) => a + f.size, 0);
+        const riga = pct => prog.innerHTML = `<p class="piccolo-t" style="margin:12px 0 6px">${gruppi.length > 1 ? `${i + 1}/${gruppi.length} · ` : ''}${esc(g.length > 1 ? `${g.length} foto` : g[0].name)} · ${pesoLeggibile(peso)} · ${Math.round(pct * 100)}%</p><div class="barra"><span style="width:${Math.round(pct * 100)}%"></span></div>`;
+        riga(0); await caricaVideo(g, nota, formato, riga);
       }
       await avviaVideo();
       prog.innerHTML = '<p class="nota ok">Caricato. Tra 1-3 minuti è nella cartella Video Claude su Drive.</p>';
@@ -1401,12 +1425,12 @@ VISTE.guida = async el => {
   <h2>Video per l'editing</h2>
   <ol class="passi">
     <li><b>Collega Google Drive</b> (una volta sola): scheda <a href="#" data-vai="video">Video</a> → “Collega Google Drive” e segui i 5 passi. Nel tuo Drive compare la cartella <b>Video Claude</b>.</li>
-    <li><b>Carica</b> video o audio dal telefono o dal computer, oppure <b>incolla un link</b> di TikTok, Reel o Shorts e premi “Salva e scarica”. Nelle note puoi scrivere come vuoi il montaggio.</li>
+    <li><b>Carica</b> video, foto o audio dal telefono o dal computer, oppure <b>incolla un link</b>: reel, post e caroselli di Instagram, storie, TikTok (video e foto), Shorts. Scegli <b>cosa vuoi ottenere</b> (video, post statico, carosello o storia) e scrivi nelle note come lo vuoi.</li>
     <li>Dopo 1-3 minuti il file è su Drive (stato <b>Su Drive</b>). Le note finiscono anche nella descrizione del file.</li>
     <li><b>Una volta sola</b>: condividi la cartella <b>Video Claude</b> come <b>Editor</b> con <span class="codice">${esc(S.motore.drive_email || "l'account del bot")}</span>. Così ogni video ha un link che Canva può importare.</li>
     <li>Premi <b>Copia per Canva</b> e incolla la richiesta nella tua chat di Claude per l'editing, con Canva collegato: importa il video in Canva, aggiunge scritte ed emoji secondo le note e ti dà il link del design.</li>
   </ol>
-  <p class="piccolo-t">Instagram a volte chiede l'accesso per scaricare i reel: in quel caso puoi aggiungere i cookie in Video → Impostazioni. TikTok di solito funziona sempre.</p>
+  <p class="piccolo-t">Le storie di Instagram e spesso anche post e reel si scaricano solo con l'accesso: aggiungi i cookie in Video → Impostazioni. TikTok di solito funziona sempre.</p>
 
   <h2>Accesso</h2>
   <ul><li>Si entra con nome utente e password, scelti in <b>Impostazioni → Accesso alla dashboard</b>.</li>
