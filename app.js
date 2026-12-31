@@ -1575,11 +1575,15 @@ async function pannelloSito(d, box) {
       ${sal.coda ? pill(!sal.coda.fallite, `Coda: ${sal.coda.in_attesa ?? 0} in attesa${sal.coda.fallite ? `, ${sal.coda.fallite} fallite` : ''}`) : ''}
       ${spazio ? pill(sal.spazio_totale_gb ? sal.spazio_libero_gb / sal.spazio_totale_gb > 0.1 : true, spazio) : ''}
       ${pill(!(err.ultime_24h > 0), `${err.ultime_24h || 0} errori nelle ultime 24 ore`)}
+      ${j.sicurezza ? pill(!(j.sicurezza.vulnerabilita || []).length, (j.sicurezza.vulnerabilita || []).length ? `${j.sicurezza.vulnerabilita.length} vulnerabilità` : 'Codice sicuro') : ''}
       ${j.backup ? pill(j.backup.ultimo ? (Date.now() - new Date(j.backup.ultimo)) / 36e5 < 36 : false, j.backup.ultimo ? `Backup ${fa(j.backup.ultimo)}` : 'Nessun backup trovato') : ''}
     </div>
+    ${j.sicurezza ? (() => { const vv = j.sicurezza.vulnerabilita || []; return `<p class="piccolo-t" style="margin:14px 0 4px">Sicurezza del codice ${j.sicurezza.controllato ? '· controllato ' + esc(fa(j.sicurezza.controllato)) : ''}</p>
+      ${vv.length ? vv.map(x => `<div class="mail2"><b style="color:${/crit|high/i.test(x.gravita || '') ? 'var(--ko)' : 'var(--warn)'}">${esc(x.gravita || 'da aggiornare')}</b><span title="${esc(x.titolo || '')}">${esc(x.pacchetto)} ${esc(x.versione || '')} · ${esc(x.titolo || '')}</span><time>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">dettagli</a>` : esc(x.cve || '')}</time></div>`).join('')
+        : '<div class="chips" style="margin:0"><span class="chip">✓ Nessuna vulnerabilità nota nei pacchetti</span></div>'}`; })() : ''}
     ${(err.ultimi || []).length ? `<p class="piccolo-t" style="margin:14px 0 4px">Ultimi errori</p>${err.ultimi.map(e => `<div class="mail2"><b>${esc(e.livello || 'errore')}</b><span title="${esc(e.messaggio)}">${esc(e.messaggio)}</span><time>${esc(tempo(e.quando))}</time></div>`).join('')}` : ''}
     ${(j.ultime_attivita || []).length ? `<p class="piccolo-t" style="margin:14px 0 4px">Ultime attività</p>${j.ultime_attivita.slice(0, 8).map(a => `<div class="mail2" style="grid-template-columns:minmax(0,1fr) auto"><span style="color:var(--ink)">${esc(a.testo)}</span><time>${esc(tempo(a.quando))}</time></div>`).join('')}` : ''}
-    <p class="piccolo-t" style="margin-top:12px">${app.ultima_modifica ? `Ultimo aggiornamento del sito: ${esc(tempo(app.ultima_modifica))} · ` : ''}letto adesso dal tuo dispositivo</p>`;
+    <p class="piccolo-t" style="margin-top:12px">${j.deploy?.quando || app.ultima_modifica ? `Ultimo aggiornamento del sito: ${esc(tempo(j.deploy?.quando || app.ultima_modifica))}${j.deploy?.messaggio ? ` · “${esc(j.deploy.messaggio.slice(0, 80))}”` : ''}${j.deploy?.commit ? ` (${esc(j.deploy.commit)})` : ''} · ` : ''}letto adesso dal tuo dispositivo</p>`;
 }
 
 /* Prova il sito dal dispositivo di chi guarda (non bloccato dagli anti-bot): richiesta "no-cors" + icona del sito. */
