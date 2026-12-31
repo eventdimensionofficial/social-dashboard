@@ -10,7 +10,7 @@ const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ot
 const WORKFLOW = 'pubblica.yml';
 
 const S = {
-  token: '', repo: '', pagine: [], slug: '', vista: 'pagine',
+  token: '', repo: '', pagine: [], slug: '', vista: 'stato',
   acc: null, accSha: null,          // account.yaml della pagina
   cal: null,                        // {testa, dati, voci, sha, path}
   stato: {}, grafiche: [], anteprime: {}, motore: {},
@@ -1858,6 +1858,142 @@ async function apriPagina(slug, vista = 'panoramica') {
   if (slug !== S.slug) await caricaPagina(slug);
   vai(vista);
 }
+
+/* ------------------------------------------------------------ Stato (monitor) */
+const fmtMs = v => v == null ? '—' : v >= 1000 ? (v / 1000).toFixed(1).replace('.', ',') + ' s' : Math.round(v) + ' ms';
+const oraBreve = t => new Date(t).toLocaleString('it-IT', {weekday: 'short', hour: '2-digit', minute: '2-digit'});
+async function infoPagine() {
+  const ora = adessoStr();
+  return Promise.all(S.pagine.map(async p => {
+    const pp = percorsi(p), no = () => ({testo: null});
+    const [ve, tk, cal, st] = await Promise.all([leggiFile(`account/${p.slug}/verifica.json`).catch(no), leggiFile(`account/${p.slug}/tiktok.json`).catch(no), leggiFile(pp.calendario).catch(no), leggiFile(pp.stato).catch(no)]);
+    const js = t => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
+    let voci = []; try { voci = ((jsyaml.load(cal.testo || '') || {}).contenuti || []).map(v => ({...v, quando: String(v.quando)})); } catch {}
+    const stato = js(st.testo) || {};
+    const esito = v => { const r = (v.piattaforme || ['instagram', 'facebook']).map(x => stato[v.id]?.[x]?.stato); return r.every(x => x === 'ok') ? 'ok' : r.some(x => x === 'ok' || x === 'errore' || x === 'bloccato') || v.quando < ora ? 'ko' : 'attesa'; };
+    const futuri = voci.filter(v => v.quando >= ora).sort((a, b) => a.quando.localeCompare(b.quando));
+    const oggiV = voci.filter(v => v.quando.startsWith(oggi()) && v.quando <= ora && v.tipo !== 'promemoria' && v.tipo !== 'business_suite');
+    const recenti = voci.filter(v => v.quando <= ora && v.quando >= isoMenoGiorni(3) && v.tipo !== 'promemoria' && v.tipo !== 'business_suite');
+    return {p, v: js(ve.testo), t: js(tk.testo), futuri, oggiOk: oggiV.filter(v => esito(v) === 'ok').length, oggiTot: oggiV.length, errori: recenti.filter(v => esito(v) === 'ko')};
+  }));
+}
+function graficoTempi(punti, box) {
+  const dati = punti.filter(x => x.ms != null);
+  if (dati.length < 2) { box.innerHTML = '<div class="vuoto">Il grafico si riempie con i prossimi controlli (uno ogni 30 minuti).</div>'; return; }
+  const W = Math.max(300, Math.round(box.clientWidth || 640)), H = W < 500 ? 170 : 200, sx = 44, dx = 8, su = 10, gi = 22;
+  const max = Math.max(...dati.map(x => x.ms)) * 1.15, t0 = Date.parse(dati[0].t), t1 = Date.parse(dati[dati.length - 1].t);
+  const X = t => sx + (Date.parse(t) - t0) / Math.max(1, t1 - t0) * (W - sx - dx), Y = v => su + (1 - v / max) * (H - su - gi);
+  const linea = dati.map((x, i) => `${i ? 'L' : 'M'}${X(x.t).toFixed(1)},${Y(x.ms).toFixed(1)}`).join('');
+  const passo = max > 3000 ? 1000 : max > 1200 ? 500 : max > 500 ? 200 : 100;
+  const righe = []; for (let v = passo; v < max; v += passo) righe.push(v);
+  const media = dati.reduce((a, x) => a + x.ms, 0) / dati.length;
+  box.innerHTML = `<div class="grafico"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Tempo di risposta, media ${fmtMs(media)}">
+    ${righe.map(v => `<line x1="${sx}" x2="${W - dx}" y1="${Y(v)}" y2="${Y(v)}" class="gr-griglia"/><text x="${sx - 6}" y="${Y(v) + 4}" class="gr-asse" text-anchor="end">${fmtMs(v)}</text>`).join('')}
+    <line x1="${sx}" x2="${W - dx}" y1="${H - gi}" y2="${H - gi}" class="gr-base"/>
+    <path d="${linea}L${X(dati[dati.length - 1].t)},${H - gi}L${X(dati[0].t)},${H - gi}Z" class="gr-area"/>
+    <path d="${linea}" class="gr-linea"/>
+    ${punti.filter(x => !x.ok).map(x => `<rect x="${X(x.t) - 2}" y="${su}" width="4" height="${H - su - gi}" class="gr-ko" rx="2"/>`).join('')}
+    <text x="${sx}" y="${H - 5}" class="gr-asse">${esc(oraBreve(dati[0].t))}</text><text x="${W - dx}" y="${H - 5}" class="gr-asse" text-anchor="end">${esc(oraBreve(dati[dati.length - 1].t))}</text>
+    <line class="gr-croce" y1="${su}" y2="${H - gi}" x1="0" x2="0" style="display:none"/><circle class="gr-punto" r="4.5" style="display:none"/>
+  </svg><div class="gr-tip" hidden></div></div>`;
+  const svg = $('svg', box), tip = $('.gr-tip', box), croce = $('.gr-croce', box), pt = $('.gr-punto', box);
+  const muovi = e => {
+    const r = svg.getBoundingClientRect(), x = ((e.touches ? e.touches[0].clientX : e.clientX) - r.left) / r.width * W;
+    let m = dati[0]; for (const d of dati) if (Math.abs(X(d.t) - x) < Math.abs(X(m.t) - x)) m = d;
+    croce.setAttribute('x1', X(m.t)); croce.setAttribute('x2', X(m.t)); croce.style.display = '';
+    pt.setAttribute('cx', X(m.t)); pt.setAttribute('cy', Y(m.ms)); pt.style.display = '';
+    tip.hidden = false; tip.innerHTML = `<b>${fmtMs(m.ms)}</b><span>${esc(oraBreve(m.t))}${m.ok ? '' : ' · errore'}</span>`;
+    const px = X(m.t) / W * r.width; tip.style.left = Math.min(Math.max(px, 50), r.width - 50) + 'px';
+  };
+  const esci = () => { tip.hidden = true; croce.style.display = pt.style.display = 'none'; };
+  svg.addEventListener('pointermove', muovi); svg.addEventListener('touchmove', muovi, {passive: true}); svg.addEventListener('pointerleave', esci);
+}
+const colorePct = (ok, tot) => !tot ? 'nd' : ok === tot ? 'ok' : ok / tot >= .95 ? 'warn' : 'ko';
+function barreGiorni(st) {
+  const s = st?.storico_sito || {}, out = [];
+  for (let i = 29; i >= 0; i--) {
+    const d = isoMenoGiorni(i).slice(0, 10), v = s[d], c = colorePct(v?.[0], v?.[1]);
+    out.push(`<span class="hb ${c}" title="${new Date(d).toLocaleDateString('it-IT', {day: 'numeric', month: 'short'})}: ${v ? Math.round(v[0] / v[1] * 1000) / 10 + '% online' : 'nessun dato'}"></span>`);
+  }
+  return `<div class="hb-riga">${out.join('')}</div><div class="hb-leg"><span>30 giorni fa</span><span>oggi</span></div>`;
+}
+function battiti(st) {
+  const p = (st?.storico_ms || []).slice(-48);
+  if (!p.length) return '';
+  return `<div class="hb-riga fine">${Array.from({length: 48 - p.length}, () => '<span class="hb nd"></span>').join('')}${p.map(x => `<span class="hb ${x.ok ? 'ok' : 'ko'}" title="${esc(oraBreve(x.t))}: ${x.ok ? 'online' : 'non raggiungibile'}${x.ms != null ? ' · ' + fmtMs(x.ms) : ''}"></span>`).join('')}</div><div class="hb-leg"><span>ultimi ${p.length} controlli</span><span>adesso</span></div>`;
+}
+VISTE.stato = async el => {
+  el.innerHTML = `${intesta('Stato', 'Siti e pagine social in un colpo d’occhio', `<button class="btn" id="mo-agg">Aggiorna</button>`)}<div id="mo-corpo"><p class="mute">Carico…</p></div>`;
+  $('#mo-agg').onclick = () => mostra();
+  const [pj, pg] = await Promise.all([leggiProgetti(), S.pagine.length ? infoPagine() : []]);
+  S.progetti = pj;
+  const conSito = pj.filter(x => x.stato?.controlli?.sito);
+  const giu = conSito.filter(x => !x.stato.controlli.sito.ok);
+  const problemi = [];
+  pj.forEach(x => Object.entries(x.stato?.controlli || {}).forEach(([k, c]) => { if (c && c.ok === false && k !== 'sito') problemi.push({dove: x.dati.nome || x.slug, cosa: c.titolo || k, det: c.dettaglio || '', pj: x.slug}); }));
+  pg.forEach(x => { if (x.v && x.v.ok === false) problemi.push({dove: x.p.dati.nome, cosa: 'Collegamenti', det: (x.v.controlli || []).filter(c => !c.ok).map(c => c.nome).join(', '), pg: x.p.slug}); if (x.errori.length) problemi.push({dove: x.p.dati.nome, cosa: `${x.errori.length} contenuti non usciti`, det: 'ultimi 3 giorni', pg: x.p.slug}); });
+  const livello = giu.length ? 'ko' : problemi.length ? 'warn' : 'ok';
+  const titolo = giu.length ? `${giu.map(x => x.dati.nome).join(', ')} offline` : problemi.length ? `Tutto online · ${problemi.length} ${problemi.length === 1 ? 'cosa' : 'cose'} da controllare` : 'Tutto funziona';
+  const ultimo = pj.map(x => x.stato?.aggiornato).filter(Boolean).sort().pop();
+  const up = conSito.map(x => x.stato.uptime_30).filter(v => v != null);
+  const tutti = pj.flatMap(x => (x.stato?.storico_ms || []).filter(p => p.ms != null && Date.parse(p.t) > Date.now() - 864e5).map(p => p.ms));
+  const email = pj.reduce((a, x) => a + (x.stato?.controlli?.email?.non_lette || 0), 0);
+  const attive = pg.filter(x => x.p.dati.attivo !== false).length;
+  const giorniA = (c, re) => { const m = (c?.dettaglio || '').match(re); return m ? +m[1] : null; };
+  $('#mo-corpo').innerHTML = `
+    <div class="card banner-stato ${livello}"><span class="pulsa ${livello}"></span><div><b>${esc(titolo)}</b><span>${ultimo ? `Ultimo controllo ${esc(quandoBreve(ultimo))} · si ripete ogni 30 minuti` : 'In attesa del primo controllo'}</span></div></div>
+    <div class="kpi">
+      <div class="card"><span>Siti online</span><b>${conSito.length - giu.length}<small> / ${conSito.length}</small></b></div>
+      <div class="card"><span>Online 30 giorni</span><b>${up.length ? (up.reduce((a, b) => a + b, 0) / up.length).toFixed(2).replace('.', ',') + '%' : '—'}</b></div>
+      <div class="card"><span>Pagine social attive</span><b>${attive}<small> / ${pg.length}</small></b></div>
+      <div class="card"><span>Email da leggere</span><b>${email}</b></div>
+    </div>
+    <div class="griglia2">
+      <div class="colonna">
+        <div class="card"><div class="card-testa"><h3>Siti</h3><span class="piccolo-t">${tutti.length ? 'risposta media 24 h: ' + fmtMs(tutti.reduce((a, b) => a + b, 0) / tutti.length) : ''}</span></div>
+          ${pj.length ? pj.map(x => {
+            const c = x.stato?.controlli || {}, on = c.sito ? c.sito.ok : null, cl = on == null ? 'nd' : on ? 'ok' : 'ko';
+            const hs = giorniA(c.https, /tra (\d+) giorni/), dm = giorniA(c.dominio, /tra (\d+) giorni/);
+            return `<div class="monitor" data-mpj="${esc(x.slug)}">
+              <div class="mon-testa"><span class="pallino ${cl}"></span><div class="mon-nome"><b>${esc(x.dati.nome || x.slug)}</b><span>${esc(x.dati.dominio || '')}</span></div>
+                <span class="badge ${cl === 'nd' ? '' : cl}">${on == null ? 'In attesa' : on ? 'Online' : 'Offline'}</span><b class="mon-pct">${x.stato?.uptime_30 != null ? String(x.stato.uptime_30).replace('.', ',') + '%' : ''}</b></div>
+              ${barreGiorni(x.stato)}${battiti(x.stato)}
+              <div class="chips">${c.sito?.bloccato ? '<span class="chip">🛡️ anti-bot attivo</span>' : c.sito?.ms ? `<span class="chip">⚡ ${fmtMs(c.sito.ms)}</span>` : ''}
+                ${hs != null ? `<span class="chip ${hs < 15 ? 'ko' : ''}">🔒 HTTPS ${hs} g</span>` : ''}${dm != null ? `<span class="chip ${dm < 30 ? 'ko' : ''}">🌐 dominio ${dm} g</span>` : ''}
+                ${c.velocita?.punteggio != null ? `<span class="chip">🚀 ${c.velocita.punteggio}/100</span>` : ''}${c.email?.non_lette ? `<span class="chip">📧 ${c.email.non_lette}</span>` : ''}
+                ${x.dati.blocco_bot && (x.dati.sito || x.dati.dominio) ? `<span class="chip" data-disp="${esc(x.dati.sito || 'https://' + x.dati.dominio)}">📱 provo dal telefono…</span>` : ''}</div>
+            </div>`;
+          }).join('') : '<div class="vuoto">Nessun progetto. Aggiungilo da Progetti.</div>'}
+        </div>
+        <div class="card"><div class="card-testa"><h3>Tempo di risposta</h3>${pj.length > 1 ? `<div class="selettore piccolo"><select id="mo-sel">${pj.map(x => `<option value="${esc(x.slug)}">${esc(x.dati.nome || x.slug)}</option>`).join('')}</select></div>` : ''}</div><div id="mo-graf"></div></div>
+      </div>
+      <div class="colonna">
+        <div class="card"><div class="card-testa"><h3>Da controllare</h3><span class="badge ${problemi.length ? 'warn' : 'ok'}">${problemi.length || 'Niente'}</span></div>
+          ${problemi.length ? `<ul class="controlli">${problemi.map(x => `<li class="ko" data-vai-pj="${esc(x.pj || '')}" data-vai-pg="${esc(x.pg || '')}"><span class="esito">!</span><div><b>${esc(x.dove)} · ${esc(x.cosa)}</b><div>${esc(x.det)}</div></div></li>`).join('')}</ul>` : '<div class="vuoto">Nessun problema aperto 👌</div>'}
+        </div>
+        <div class="card"><div class="card-testa"><h3>Pagine social</h3></div>
+          ${pg.length ? pg.map(x => {
+            const d = x.p.dati, cl = d.attivo === false ? 'nd' : x.errori.length || x.v?.ok === false ? 'warn' : 'ok';
+            const pr = x.futuri[0];
+            return `<div class="monitor cliccabile" data-mpg="${esc(x.p.slug)}"><div class="mon-testa"><span class="pallino ${cl}"></span><div class="mon-nome"><b>${esc(d.nome || x.p.slug)}</b><span>${d.attivo === false ? 'spenta' : pr ? 'prossimo ' + esc(new Date(pr.quando.replace(' ', 'T')).toLocaleString('it-IT', {weekday: 'short', hour: '2-digit', minute: '2-digit'})) : 'niente in programma'}</span></div>
+              <b class="mon-pct">${x.oggiTot ? `${x.oggiOk}/${x.oggiTot}` : ''}</b></div>
+              <div class="piatt"><span class="pf ig ${x.v?.instagram || d.page_id ? 'on' : ''}"><i></i>Instagram</span><span class="pf fb ${d.page_id ? 'on' : ''}"><i></i>Facebook</span><span class="pf tt ${x.t?.collegato ? 'on' : ''}"><i></i>TikTok</span>
+              ${x.oggiTot ? `<span class="chip">oggi usciti ${x.oggiOk} su ${x.oggiTot}</span>` : ''}${x.errori.length ? `<span class="chip ko">${x.errori.length} non usciti</span>` : ''}</div></div>`;
+          }).join('') : '<div class="vuoto">Nessuna pagina social.</div>'}
+        </div>
+      </div>
+    </div>`;
+  const graf = slug => graficoTempi((pj.find(x => x.slug === slug)?.stato?.storico_ms) || [], $('#mo-graf'));
+  const conDati = pj.find(x => (x.stato?.storico_ms || []).some(p => p.ms != null)) || pj[0];
+  if (conDati) { if ($('#mo-sel')) { $('#mo-sel').value = conDati.slug; $('#mo-sel').onchange = e => graf(e.target.value); } graf(conDati.slug); }
+  else $('#mo-graf').innerHTML = '<div class="vuoto">Nessun sito da misurare.</div>';
+  const scelto = pj.find(x => x.slug === ($('#mo-sel')?.value || conDati?.slug));
+  if (scelto?.dati.blocco_bot) $('#mo-graf').insertAdjacentHTML('beforeend', '<p class="piccolo-t" style="margin:10px 0 0">Questo sito ha la protezione anti-bot: il motore vede se è online, ma il tempo di risposta vero lo misura solo il tuo dispositivo (chip 📱).</p>');
+  $$('[data-disp]', el).forEach(ch => provaDalDispositivo(ch.dataset.disp).then(r => { ch.innerHTML = '📱 ' + r.replace(/<[^>]+>/g, '').replace('dal tuo dispositivo', 'dal telefono'); }));
+  $$('[data-mpj]', el).forEach(b => b.onclick = e => { if (e.target.closest('[data-disp]')) return; S.progetto = b.dataset.mpj; vai('progetto'); });
+  $$('[data-mpg]', el).forEach(b => b.onclick = () => apriPagina(b.dataset.mpg));
+  $$('[data-vai-pj],[data-vai-pg]', el).forEach(b => b.onclick = () => { if (b.dataset.vaiPj) { S.progetto = b.dataset.vaiPj; vai('progetto'); } else if (b.dataset.vaiPg) apriPagina(b.dataset.vaiPg); });
+};
 
 VISTE.pagine = async el => {
   el.innerHTML = `${intesta('Pagine social', 'Instagram, Facebook e TikTok di ogni pagina: scegli quella da gestire', `<button class="btn primario" id="pg-nuova">${icona('plus')}Nuova pagina</button>`)}
