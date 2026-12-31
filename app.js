@@ -110,6 +110,8 @@ async function caricaPagina(slug) {
     leggiFile(pp.calendario), leggiFile(pp.stato), leggiFile(`account/${p.slug}/grafiche.json`), leggiGrande(`account/${p.slug}/anteprime.json`),
     leggiFile(`account/${p.slug}/verifica.json`)]);
   S.verifica = ve.testo ? JSON.parse(ve.testo) : null;
+  const tk = await leggiFile(`account/${p.slug}/tiktok.json`);
+  S.tiktok = tk.testo ? JSON.parse(tk.testo) : null;
   const testo = cal.testo || 'fuso_orario: Europe/Rome\ncontenuti: []\n';
   const i = testo.search(/^contenuti:/m);
   const testa = (i > 0 ? testo.slice(0, i) : '').split('\n').filter(l => l.startsWith('#') || !l.trim()).join('\n').trim();
@@ -162,6 +164,7 @@ function sottoPagina() {
   const quando = new Date(v.quando).toLocaleString('it-IT', {dateStyle: 'short', timeStyle: 'short'});
   return `${v.instagram ? `<span>@${esc(v.instagram)}</span>` : ''}${v.pagina ? `<span>· ${esc(v.pagina)}</span>` : ''}
     <span class="badge ${v.ok ? 'ok' : 'ko'}" title="Verificato il ${esc(quando)}">${v.ok ? 'Collegata' : 'Da sistemare'}</span>
+    ${S.tiktok?.collegato ? `<span>· TikTok ${esc(S.tiktok.username ? '@' + S.tiktok.username : S.tiktok.nome || '')}</span>` : ''}
     ${S.acc.attivo === false ? '<span class="badge">Pagina spenta</span>' : ''}`;
 }
 
@@ -287,7 +290,7 @@ function rigaVoce(v) {
     ${img ? `<img class="mini" src="${esc(img)}" alt="" loading="lazy">` : `<div class="mini vuota">${video ? 'video' : '—'}</div>`}
     <div><div class="tit">${esc(v.etichetta || nomeFile(f[0] || '') || v.id)}</div>
       <div class="sotto"><span class="tipo t-${esc(v.tipo)}">${esc(TIPI[v.tipo] || v.tipo)}</span>${f.length > 1 ? `<span>${f.length} slide</span>` : ''}
-      ${badgeStato(st)}${v.quando.slice(0, 10) !== oggi() ? `<span>${esc(v.quando.slice(8, 10))}/${esc(v.quando.slice(5, 7))}</span>` : ''}${v.link || v.musica ? '<span title="Promemoria link/musica nella notifica">🔔</span>' : ''}</div></div>
+      ${badgeStato(st)}<span>${(v.piattaforme || ['instagram', 'facebook']).map(x => ({instagram: 'IG', facebook: 'FB', tiktok: 'TikTok'})[x] || x).join(' · ')}</span>${v.quando.slice(0, 10) !== oggi() ? `<span>${esc(v.quando.slice(8, 10))}/${esc(v.quando.slice(5, 7))}</span>` : ''}${v.link || v.musica ? '<span title="Promemoria link/musica nella notifica">🔔</span>' : ''}</div></div>
     <div class="azioni">
       <button class="btn piccolo" data-az="modifica">Modifica</button>
       ${st.cls !== 'st-ok' ? '<button class="btn piccolo fantasma" data-az="ora" title="Pubblica subito">Pubblica ora</button>' : ''}
@@ -367,7 +370,8 @@ function editor(v, preset) {
       <label>Tipo<select id="ed-tipo">${Object.entries(TIPI).map(([k, t]) => `<option value="${k}" ${k === d.tipo ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <div><label>Dove</label>
         <label class="check"><input type="checkbox" id="ed-ig" ${d.piattaforme.includes('instagram') ? 'checked' : ''}> Instagram</label>
-        <label class="check" style="margin-top:6px"><input type="checkbox" id="ed-fb" ${d.piattaforme.includes('facebook') ? 'checked' : ''}> Facebook</label></div>
+        <label class="check" style="margin-top:6px"><input type="checkbox" id="ed-fb" ${d.piattaforme.includes('facebook') ? 'checked' : ''}> Facebook</label>
+        ${S.tiktok?.collegato || d.piattaforme.includes('tiktok') ? `<label class="check" style="margin-top:6px"><input type="checkbox" id="ed-tt" ${d.piattaforme.includes('tiktok') ? 'checked' : ''}> TikTok <span class="piccolo-t">(solo Reel)</span></label>` : ''}</div>
     </div>
     <label>Grafiche</label><div class="scelti" id="ed-scelti"></div>
     <div class="riga-btn" style="margin-top:8px"><button class="btn piccolo" id="ed-scegli">Scegli dalle grafiche</button></div>
@@ -395,13 +399,14 @@ function editor(v, preset) {
   $('#ed-tipo').onchange = disegna; disegna();
   $('#ed-scegli').onclick = () => { const cur = leggi(); scegliGrafiche(cur.file, scelti => editor(v, {...cur, file: scelti})); };
   const leggi = () => {
-    const pf = [$('#ed-ig').checked && 'instagram', $('#ed-fb').checked && 'facebook'].filter(Boolean);
+    const pf = [$('#ed-ig').checked && 'instagram', $('#ed-fb').checked && 'facebook', $('#ed-tt')?.checked && 'tiktok'].filter(Boolean);
     return {...d, quando: `${$('#ed-data').value} ${$('#ed-ora').value}`, tipo: $('#ed-tipo').value, piattaforme: pf,
       testo: $('#ed-testo').value.trim(), link: $('#ed-link').value.trim(), musica: $('#ed-musica').value.trim(), etichetta: $('#ed-etichetta').value.trim()};
   };
   const valida = x => {
     if (!/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(x.quando)) return 'Giorno e ora sono obbligatori';
-    if (!x.piattaforme.length) return 'Scegli almeno Instagram o Facebook';
+    if (!x.piattaforme.length) return 'Scegli almeno una piattaforma';
+    if (x.piattaforme.includes('tiktok') && x.tipo !== 'reel') return 'Su TikTok si pubblicano solo video: scegli il tipo Reel';
     if (x.tipo === 'carosello' && (x.file.length < 2 || x.file.length > 10)) return 'Un carosello va da 2 a 10 grafiche';
     if (x.tipo !== 'carosello' && x.file.length !== 1) return 'Questo tipo di contenuto vuole una sola grafica';
     if (x.tipo === 'reel' && (S.grafiche.find(g => g.id === x.file[0]) || {}).tipo === 'immagine') return 'Un reel vuole un video';
@@ -621,6 +626,7 @@ VISTE.impostazioni = async el => {
         <div class="riga-btn"><button class="btn primario" type="submit">Salva</button></div>
       </form>
       <div class="colonna">
+        ${cardTikTok(segreti)}
         <div class="card">
           <div class="card-testa"><h3>Chiave Meta</h3><span class="badge ${salvato ? 'ok' : 'ko'}">${salvato ? 'Salvata' : 'Mancante'}</span></div>
           <p class="piccolo-t">Viene cifrata nel browser e salvata su GitHub: nessuno può più rileggerla. Per cambiarla incollane una nuova.</p>
@@ -638,6 +644,7 @@ VISTE.impostazioni = async el => {
       </div>
     </div>`;
   collegaAccesso();
+  collegaTikTok(el);
   $('#im-form').onsubmit = async e => {
     e.preventDefault(); const b = $('button[type=submit]', e.target); b.disabled = true;
     try {
@@ -705,6 +712,98 @@ function collegaCopia(el) {
     try { await navigator.clipboard.writeText(b.dataset.copia); b.textContent = 'Copiato'; setTimeout(() => b.textContent = 'Copia', 1500); }
     catch { avviso('Copia non riuscita: selezionalo a mano', true); }
   });
+}
+
+// ------------------------------------------------------------------ TikTok
+const TT_SCOPE = 'user.info.basic,video.upload,video.publish';
+const REDIRECT = () => location.origin + location.pathname.replace(/index\.html$/, '');
+function cardTikTok(segreti) {
+  const app = segreti.includes('TIKTOK_APP') && S.motore.tiktok_client_key;
+  const t = S.tiktok;
+  const modalita = S.acc.tiktok_modalita === 'diretta' ? 'diretta' : 'bozza';
+  if (!app) return `<div class="card" id="card-tt">
+    <div class="card-testa"><h3>TikTok</h3><span class="badge">Non collegato</span></div>
+    <p class="piccolo-t">Prima collega la tua app di TikTok for Developers (una volta sola, vale per tutte le pagine). I passi sono nella <a href="#" data-vai="guida">Guida</a>, sezione TikTok.</p>
+    <label>Indirizzo di reindirizzamento da registrare nell'app TikTok</label>${copiabile(REDIRECT())}
+    <label>Client key<input id="tt-ck" autocomplete="off"></label>
+    <label>Client secret<input id="tt-cs" type="password" autocomplete="off"></label>
+    <div class="riga-btn"><button class="btn primario" type="button" id="tt-app">Salva app TikTok</button></div>
+  </div>`;
+  return `<div class="card" id="card-tt">
+    <div class="card-testa"><h3>TikTok</h3>${t?.collegato ? `<span class="badge ok">${esc(t.username ? '@' + t.username : t.nome || 'Collegato')}</span>` : t?.errore ? '<span class="badge ko">Errore</span>' : '<span class="badge">Profilo da collegare</span>'}</div>
+    ${t?.errore && !t.collegato ? `<p class="nota ko">${esc(t.errore)}</p>` : ''}
+    <p class="piccolo-t">Nel calendario spunta “TikTok” sui contenuti di tipo Reel.</p>
+    <label>Modalità<select id="tt-modo">
+      <option value="bozza" ${modalita === 'bozza' ? 'selected' : ''}>Bozza: arriva nella posta di TikTok, la pubblichi tu</option>
+      <option value="diretta" ${modalita === 'diretta' ? 'selected' : ''}>Diretta: pubblica da solo (dopo l'approvazione di TikTok)</option></select></label>
+    <p class="aiuto-campo">Finché TikTok non approva la tua app, usa Bozza: all'orario scelto il video arriva tra le bozze di TikTok e ti arriva la notifica con il testo da incollare.</p>
+    <div class="riga-btn"><button class="btn ${t?.collegato ? '' : 'primario'}" type="button" id="tt-collega">${t?.collegato ? 'Ricollega profilo' : 'Collega profilo TikTok'}</button>
+      <button class="btn fantasma piccolo" type="button" id="tt-app-cambia">Cambia app</button></div>
+  </div>`;
+}
+function collegaTikTok(el) {
+  $$('[data-vai]', el).forEach(a => a.onclick = e => { e.preventDefault(); vai(a.dataset.vai); });
+  collegaCopia(el);
+  const salvaApp = async e => {
+    const ck = $('#tt-ck').value.trim(), cs = $('#tt-cs').value.trim();
+    if (!ck || !cs) return avviso('Incolla client key e client secret', true);
+    e.target.disabled = true;
+    try {
+      await salvaSegreto('TIKTOK_APP', JSON.stringify({client_key: ck, client_secret: cs}));
+      if (!(await elencoSegreti()).includes('TIKTOK_CHIAVE')) await salvaSegreto('TIKTOK_CHIAVE', casuale(32));
+      await salvaMotore({...S.motore, tiktok_client_key: ck});
+      avviso('App TikTok salvata'); mostra();
+    } catch (x) { avviso('Non riuscito: ' + x.message, true); e.target.disabled = false; }
+  };
+  $('#tt-app')?.addEventListener('click', salvaApp);
+  $('#tt-app-cambia')?.addEventListener('click', async () => {
+    if (!await conferma('Cambiare l\'app TikTok?', 'Dovrai poi ricollegare i profili TikTok delle pagine.')) return;
+    await salvaMotore({...S.motore, tiktok_client_key: ''}); mostra();
+  });
+  $('#tt-modo')?.addEventListener('change', async e => {
+    try { await salvaAccount({...S.acc, tiktok_modalita: e.target.value}, `Dashboard: TikTok ${e.target.value} per ${S.slug}`); avviso('Modalità TikTok salvata'); }
+    catch (x) { avviso('Non riuscito: ' + x.message, true); }
+  });
+  $('#tt-collega')?.addEventListener('click', () => {
+    const stato = `${casuale(12)}.${S.slug}`;
+    try { sessionStorage.setItem('sm-tt-stato', stato); } catch {}
+    const q = new URLSearchParams({client_key: S.motore.tiktok_client_key, scope: TT_SCOPE, response_type: 'code', redirect_uri: REDIRECT(), state: stato});
+    location.href = `https://www.tiktok.com/v2/auth/authorize/?${q}`;
+  });
+}
+/* Ritorno da TikTok: ?code=…&state=… nell'indirizzo. Il codice dura poco: lo passiamo subito al motore. */
+function prendiRitornoTikTok() {
+  const q = new URLSearchParams(location.search);
+  if (!q.get('state') || !(q.get('code') || q.get('error'))) return;
+  try { sessionStorage.setItem('sm-tt-ritorno', JSON.stringify({code: q.get('code'), state: q.get('state'), errore: q.get('error_description') || q.get('error')})); } catch {}
+  history.replaceState(null, '', location.pathname + location.hash);
+}
+async function completaTikTok() {
+  let r = null, atteso = null;
+  try { r = JSON.parse(sessionStorage.getItem('sm-tt-ritorno') || 'null'); atteso = sessionStorage.getItem('sm-tt-stato'); sessionStorage.removeItem('sm-tt-ritorno'); } catch {}
+  if (!r) return;
+  if (!atteso || r.state !== atteso) { avviso('Risposta di TikTok non riconosciuta: riprova da Impostazioni → TikTok', true); return; }
+  const slug = r.state.split('.').slice(1).join('.');
+  if (r.errore || !r.code) { apri(`<h2>TikTok non collegato</h2><p class="nota ko">${esc(r.errore || 'accesso annullato')}</p><div class="riga-btn"><button class="btn" data-chiudi>Chiudi</button></div>`); return; }
+  if (S.slug !== slug && S.pagine.some(p => p.slug === slug)) { await caricaPagina(slug); riempiSelettore(); }
+  apri(`<h2>Collego TikTok…</h2><ul class="controlli"><li class="attesa"><span class="esito"><span class="gira"></span></span><div><b>Il motore sta collegando il profilo</b><div>Di solito meno di un minuto.</div></div></li></ul>`);
+  const inizio = new Date(Date.now() - 60e3);
+  try { await avvia('tiktok', {pagina: slug, codice: r.code, redirect: REDIRECT()}); }
+  catch (x) { apri(`<h2>TikTok non collegato</h2><p class="nota ko">${esc(x.message)}</p><div class="riga-btn"><button class="btn" data-chiudi>Chiudi</button></div>`); return; }
+  for (let i = 0; i < 30; i++) {
+    await new Promise(z => setTimeout(z, 6000));
+    const f = await leggiFile(`account/${slug}/tiktok.json`).catch(() => ({testo: null}));
+    const t = f.testo ? JSON.parse(f.testo) : null;
+    if (t && new Date(t.quando) >= inizio) {
+      if (slug === S.slug) S.tiktok = t;
+      apri(t.collegato
+        ? `<h2>TikTok collegato ✓</h2><p class="nota ok">Profilo ${esc(t.username ? '@' + t.username : t.nome || '')} collegato a ${esc((S.pagine.find(p => p.slug === slug) || {}).dati?.nome || slug)}.</p><p class="mute">Ora nel calendario spunta “TikTok” sui Reel.</p><div class="riga-btn"><button class="btn primario" data-chiudi>Ok</button></div>`
+        : `<h2>TikTok non collegato</h2><p class="nota ko">${esc(t.errore || 'errore sconosciuto')}</p><p class="mute">Se dice che il codice è scaduto, premi di nuovo “Collega profilo TikTok”: il codice di TikTok dura pochi minuti.</p><div class="riga-btn"><button class="btn" data-chiudi>Chiudi</button></div>`);
+      if (S.vista === 'impostazioni') mostra();
+      return;
+    }
+  }
+  apri(`<h2>Ancora in corso</h2><p class="nota warn">Il motore è occupato. Controlla tra qualche minuto in Impostazioni → TikTok.</p><div class="riga-btn"><button class="btn" data-chiudi>Chiudi</button></div>`);
 }
 
 // ------------------------------------------------------------------ nuova pagina (procedura guidata)
@@ -1110,6 +1209,26 @@ VISTE.guida = async el => {
     <li><b>Collegamenti:</b> “Verifica ora” nella Panoramica ricontrolla tutto in qualsiasi momento.</li>
   </ul>
 
+  <h2>TikTok</h2>
+  <p>TikTok si collega a una pagina che hai già (es. Riviera Xperience) e pubblica i <b>Reel</b> del calendario su cui spunti “TikTok”. Due modalità:</p>
+  <ul><li><b>Bozza</b> (funziona subito): all'orario scelto il video arriva nelle bozze di TikTok e ti arriva la notifica ntfy con il testo da incollare. Apri TikTok, aggiungi la musica se vuoi e pubblichi.</li>
+  <li><b>Diretta</b>: pubblica da solo, come Instagram. TikTok la permette solo dopo aver approvato la tua app (revisione di qualche giorno o settimana). Prima dell'approvazione funziona solo con profili privati.</li></ul>
+  <ol class="passi">
+    <li><b>Account sviluppatore.</b> Apri <a href="https://developers.tiktok.com" target="_blank" rel="noopener">developers.tiktok.com</a> → <b>Log in</b> con il tuo TikTok → accetta i termini per sviluppatori.</li>
+    <li><b>Crea l'app.</b> <b>Manage apps</b> → <b>Connect an app</b> (sviluppatore individuale). Compila:
+      <ul><li>Nome: <code>Social Manager</code>, icona (anche il logo), categoria e una breve descrizione (“Strumento privato per programmare i miei video”).</li>
+      <li>Terms of Service URL: ${copiabile(location.origin + location.pathname.replace(/index\.html$/, '') + 'termini.html')}</li>
+      <li>Privacy Policy URL: ${copiabile(location.origin + location.pathname.replace(/index\.html$/, '') + 'privacy.html')}</li>
+      <li>Platforms: <b>Web</b>, con l'indirizzo della dashboard come sito.</li></ul></li>
+    <li><b>Aggiungi i prodotti.</b> <b>Add products</b> → <b>Login Kit</b>: come Redirect URI (Web) incolla ${copiabile(location.origin + location.pathname.replace(/index\.html$/, ''))}
+      Poi <b>Content Posting API</b> e attiva <b>Direct Post</b>. Negli <b>Scopes</b> devono esserci <code>user.info.basic</code>, <code>video.upload</code> e <code>video.publish</code>.</li>
+    <li><b>Sandbox per usarla subito.</b> In alto passa a <b>Sandbox</b> → crea la sandbox (stesse impostazioni) → <b>Target users</b> → aggiungi il tuo account TikTok. Copia <b>Client key</b> e <b>Client secret</b> della sandbox.</li>
+    <li><b>Incolla le chiavi qui.</b> <a href="#" data-vai="impostazioni">Impostazioni</a> → riquadro <b>TikTok</b> → incolla client key e client secret → <b>Salva app TikTok</b>.</li>
+    <li><b>Collega il profilo.</b> Sempre lì premi <b>Collega profilo TikTok</b> → accedi a TikTok → <b>Autorizza</b>. Torni nella dashboard e in meno di un minuto vedi il profilo collegato.</li>
+    <li><b>Programma.</b> Nel calendario crea o modifica un <b>Reel</b> e spunta <b>TikTok</b> (anche insieme a Instagram e Facebook). Lascia la modalità <b>Bozza</b>.</li>
+    <li><b>Pubblicazione diretta (più avanti).</b> Nella pagina dell'app su TikTok for Developers premi <b>Submit for review</b>, con un breve video che mostra la dashboard mentre programma un video. Quando TikTok approva, usa le chiavi di produzione: “Cambia app” nel riquadro TikTok, poi ricollega il profilo e scegli <b>Diretta</b>.</li>
+  </ol>
+
   <h2>Video per l'editing</h2>
   <ol class="passi">
     <li><b>Collega Google Drive</b> (una volta sola): scheda <a href="#" data-vai="video">Video</a> → “Collega Google Drive” e segui i 5 passi. Nel tuo Drive compare la cartella <b>Video Claude</b>.</li>
@@ -1131,6 +1250,7 @@ VISTE.guida = async el => {
   <li>Chiavi Meta e account Google vengono cifrati nel browser prima di essere salvati: nessuno può rileggerli, si possono solo sostituire.</li>
   <li>Il canale ntfy è come una password: chi conosce il nome legge le notifiche.</li></ul></div>`;
   $$('[data-vai]', el).forEach(a => a.onclick = e => { e.preventDefault(); vai(a.dataset.vai); });
+  collegaCopia(el);
 };
 
 // ------------------------------------------------------------------ navigazione
@@ -1173,6 +1293,7 @@ async function entra() {
   riempiSelettore();
   const h = location.hash.slice(1); if (VISTE[h]) S.vista = h;
   mostra();
+  completaTikTok();
 }
 
 let modoChiave = false;
@@ -1220,6 +1341,7 @@ $('#btn-menu-m').onclick = () => {
 $$('#schede button').forEach(b => b.onclick = () => vai(b.dataset.v));
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (VISTE[h] && h !== S.vista) { S.vista = h; mostra(); } });
 
+prendiRitornoTikTok();
 (async () => {
   let salvato = null; try { salvato = JSON.parse(localStorage.getItem('sm-accesso') || 'null'); } catch {}
   const datiAccesso = leggiAccesso();
