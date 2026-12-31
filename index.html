@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Social Manager</title>
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0e1015" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f6f7f9" id="meta-tema">
+<script>try{var t=localStorage.getItem('sm-tema');if(t)document.documentElement.dataset.tema=t;}catch(e){}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Cpath d='M9 21l5-5 4 4 6-8' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;550;600;650&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=202612311930">
+<link rel="stylesheet" href="style.css?v=20261231194148">
 </head>
 <body>
 
@@ -24,6 +24,10 @@
   <symbol id="i-set" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2V5z"/><path d="M4 19a2 2 0 012-2h13"/></symbol>
+  <symbol id="i-social" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></symbol>
   <symbol id="i-out" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3M10 16l4-4-4-4M14 12H4"/></symbol>
 </svg>
 
@@ -70,26 +74,24 @@
 <div id="app" class="app" hidden>
   <aside class="lato">
     <div class="logo"><i><svg><use href="#i-logo"/></svg></i>Social Manager</div>
-    <div class="selettore"><select id="sel-pagina" aria-label="Pagina social"></select></div>
     <nav class="nav" id="schede">
-      <button data-v="panoramica" class="attiva"><svg class="ico"><use href="#i-home"/></svg>Panoramica</button>
-      <button data-v="calendario"><svg class="ico"><use href="#i-cal"/></svg>Calendario</button>
-      <button data-v="grafiche"><svg class="ico"><use href="#i-img"/></svg>Grafiche</button>
-      <button data-v="video"><svg class="ico"><use href="#i-video"/></svg>Video</button>
+      <button data-v="pagine" class="attiva"><svg class="ico"><use href="#i-social"/></svg>Pagine social</button>
       <button data-v="progetti"><svg class="ico"><use href="#i-pj"/></svg>Progetti</button>
-      <button data-v="impostazioni"><svg class="ico"><use href="#i-set"/></svg>Impostazioni</button>
+      <button data-v="video"><svg class="ico"><use href="#i-video"/></svg>Video</button>
+      <button data-v="altro" class="solo-m"><svg class="ico"><use href="#i-more"/></svg>Altro</button>
       <div class="sep"></div>
       <button data-v="nuova"><svg class="ico"><use href="#i-plus"/></svg>Nuova pagina</button>
       <button data-v="guida"><svg class="ico"><use href="#i-book"/></svg>Guida</button>
     </nav>
     <div class="fondo nav">
+      <button class="btn-tema" type="button"><svg class="ico"><use href="#i-moon"/></svg><span>Tema scuro</span></button>
       <button id="btn-esci" type="button"><svg class="ico"><use href="#i-out"/></svg>Esci</button>
     </div>
   </aside>
   <div class="contenuto">
     <header class="testata">
-      <div class="selettore"><select id="sel-pagina-m" aria-label="Pagina social"></select></div>
-      <button class="btn piccolo" id="btn-menu-m" type="button" aria-label="Altro">•••</button>
+      <div class="logo"><i><svg><use href="#i-logo"/></svg></i>Social Manager</div>
+      <button class="btn piccolo btn-tema tondo" type="button" aria-label="Cambia tema"><svg class="ico"><use href="#i-moon"/></svg></button>
     </header>
     <main id="vista"></main>
   </div>
@@ -103,6 +105,6 @@
 <script src="vendor/nacl-fast.min.js"></script>
 <script src="vendor/blake2b.js"></script>
 <script src="vendor/sealbox.js"></script>
-<script src="app.js?v=202612311930"></script>
+<script src="app.js?v=20261231194148"></script>
 </body>
 </html>

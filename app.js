@@ -10,7 +10,7 @@ const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ot
 const WORKFLOW = 'pubblica.yml';
 
 const S = {
-  token: '', repo: '', pagine: [], slug: '', vista: 'panoramica',
+  token: '', repo: '', pagine: [], slug: '', vista: 'pagine',
   acc: null, accSha: null,          // account.yaml della pagina
   cal: null,                        // {testa, dati, voci, sha, path}
   stato: {}, grafiche: [], anteprime: {}, motore: {},
@@ -1386,9 +1386,13 @@ const quandoBreve = s => s ? new Date(s).toLocaleString('it-IT', {day: '2-digit'
 const euro = n => (n || 0).toLocaleString('it-IT', {style: 'currency', currency: 'EUR'});
 
 VISTE.progetti = async el => {
-  el.innerHTML = `${intesta('Progetti', 'Stato, avanzamento e numeri di tutti i tuoi progetti', `<button class="btn primario" id="pj-nuovo">${icona('plus')}Nuovo progetto</button>`)}<div id="pj-elenco"><p class="mute">Carico…</p></div>`;
+  el.innerHTML = `${intesta('Progetti', 'Stato, avanzamento e numeri di tutti i tuoi progetti', `<button class="btn primario" id="pj-nuovo">${icona('plus')}Nuovo progetto</button>`)}<div id="pj-salta"></div><div id="pj-elenco"><p class="mute">Carico…</p></div>`;
   $('#pj-nuovo').onclick = nuovoProgetto;
   const lista = S.progetti = await leggiProgetti();
+  if (lista.length) {
+    $('#pj-salta').innerHTML = `<div class="salta"><div class="selettore"><select id="pj-sel" aria-label="Vai a un progetto"><option value="">Tutti i progetti (${lista.length}) · scegli…</option>${lista.map(pr => `<option value="${esc(pr.slug)}">${esc(pr.dati.nome || pr.slug)}${pr.dati.dominio ? ' · ' + esc(pr.dati.dominio) : ''}</option>`).join('')}</select></div></div>`;
+    $('#pj-sel').onchange = e => { if (e.target.value) { S.progetto = e.target.value; vai('progetto'); } };
+  }
   $('#pj-elenco').innerHTML = lista.length ? `<div class="griglia-pj">${lista.map(pr => {
     const st = pr.stato || {}, c = st.controlli || {}, av = avanzamento(pr.dati);
     const [cls, txt] = SEMAFORO[st.semaforo] || ['', 'In attesa del primo controllo'];
@@ -1492,7 +1496,7 @@ VISTE.progetto = async el => {
   const em = c.email?.caselle || [];
   const daRisp = em.reduce((a, x) => a + (x.da_rispondere || 0), 0);
   el.innerHTML = `
-    <p style="margin:0 0 8px"><a href="#" id="pj-indietro">← Progetti</a></p>
+    <div class="barra-sez"><a href="#" id="pj-indietro" class="indietro">← Progetti</a>${S.progetti.length > 1 ? `<div class="selettore"><select id="pj-cambia" aria-label="Cambia progetto">${S.progetti.map(p => `<option value="${esc(p.slug)}" ${p.slug === pr.slug ? 'selected' : ''}>${esc(p.dati.nome || p.slug)}</option>`).join('')}</select></div>` : ''}</div>
     ${intesta(esc(d.nome || pr.slug), `<span class="badge ${cls}">${txt}</span>${d.fase ? `<span class="badge nodot">${esc(d.fase)}</span>` : ''}${d.dominio ? `<a href="${esc(d.sito || 'https://' + d.dominio)}" target="_blank" rel="noopener">${esc(d.dominio)} ↗</a>` : ''}${st.aggiornato ? `<span>· controllato ${esc(quandoBreve(st.aggiornato))}</span>` : ''}`,
       `<button class="btn" id="pj-imp">${icona('set')}Impostazioni</button><button class="btn primario" id="pj-ora">Controlla ora</button>`)}
     <div id="pj-attesa"></div>
@@ -1525,6 +1529,7 @@ VISTE.progetto = async el => {
       </div>
     </div>`;
   $('#pj-indietro').onclick = e => { e.preventDefault(); vai('progetti'); };
+  if ($('#pj-cambia')) $('#pj-cambia').onchange = e => { S.progetto = e.target.value; mostra(); };
   if (d.sito || d.dominio) provaDalDispositivo(d.sito || `https://${d.dominio}`).then(r => { const x = $('#pj-disp'); if (x) x.innerHTML = r; });
   $('#pj-imp').onclick = () => impostazioniProgetto(pr);
   $('#pj-ora').onclick = e => controllaProgetto(pr, e.currentTarget);
@@ -1817,27 +1822,101 @@ function conferma(titolo, testo) {
     $('#cf-si').onclick = () => { chiudi(); ok(true); }; $('#cf-no').onclick = () => { chiudi(); ok(false); };
   });
 }
+const VISTE_PAGINA = [['panoramica', 'home', 'Panoramica'], ['calendario', 'cal', 'Calendario'], ['grafiche', 'img', 'Grafiche'], ['impostazioni', 'set', 'Impostazioni']];
+const opzioniPagine = () => S.pagine.map(p => `<option value="${esc(p.slug)}" ${p.slug === S.slug ? 'selected' : ''}>${esc(p.dati.nome || p.slug)}${p.dati.attivo === false ? ' (spenta)' : ''}</option>`).join('');
+/* Barra in cima alle schede di una pagina social: torna all'elenco, cambia pagina, sottoschede. */
+function barraPagina() {
+  return `<div class="barra-sez">
+    <a href="#pagine" class="indietro" data-vai="pagine">← Pagine social</a>
+    ${S.pagine.length > 1 ? `<div class="selettore"><select id="bp-pagina" aria-label="Cambia pagina">${opzioniPagine()}</select></div>` : ''}
+    <nav class="sottoschede">${VISTE_PAGINA.map(([v, ic, t]) => `<button data-sv="${v}" class="${S.vista === v ? 'attiva' : ''}">${icona(ic)}${t}</button>`).join('')}</nav>
+  </div>`;
+}
 async function mostra() {
   const el = $('#vista');
-  $$('#schede button').forEach(b => b.classList.toggle('attiva', b.dataset.v === S.vista || (S.vista === 'progetto' && b.dataset.v === 'progetti')));
-  if (!S.pagine.length && !['nuova', 'guida', 'video', 'progetti', 'progetto'].includes(S.vista)) { el.innerHTML = `${intesta('Nessuna pagina')}<p>Crea la prima da “Nuova pagina”.</p>`; return; }
-  try { await VISTE[S.vista](el); } catch (e) { el.innerHTML = `<p class="nota ko">Errore: ${esc(e.message)}</p>`; }
+  const diPagina = VISTE_PAGINA.some(x => x[0] === S.vista);
+  const sez = diPagina ? 'pagine' : S.vista === 'progetto' ? 'progetti' : S.vista;
+  $$('#schede button').forEach(b => b.classList.toggle('attiva', b.dataset.v === sez));
+  if (!S.pagine.length && diPagina) { S.vista = 'pagine'; }
+  try {
+    if (diPagina) {
+      el.innerHTML = `${barraPagina()}<div id="corpo-pagina"></div>`;
+      $$('[data-sv]', el).forEach(b => b.onclick = () => vai(b.dataset.sv));
+      $('[data-vai]', el).onclick = e => { e.preventDefault(); vai('pagine'); };
+      const sel = $('#bp-pagina', el);
+      if (sel) sel.onchange = async () => { $('#corpo-pagina').innerHTML = '<p class="mute">Carico…</p>'; await caricaPagina(sel.value); mostra(); };
+      await VISTE[S.vista]($('#corpo-pagina'));
+    } else await VISTE[S.vista](el);
+  } catch (e) { el.innerHTML = `<p class="nota ko">Errore: ${esc(e.message)}</p>`; }
   window.scrollTo(0, 0);
 }
 function vai(v) { S.vista = v; location.hash = v; mostra(); }
-async function ricarica() { await caricaPagine(); await caricaPagina(S.slug); riempiSelettore(); mostra(); }
-function riempiSelettore() {
-  const html = S.pagine.map(p => `<option value="${esc(p.slug)}" ${p.slug === S.slug ? 'selected' : ''}>${esc(p.dati.nome || p.slug)}${p.dati.attivo === false ? ' (spenta)' : ''}</option>`).join('')
-    + '<option value="__nuova">＋ Aggiungi pagina</option>';
-  ['#sel-pagina', '#sel-pagina-m'].forEach(s => { $(s).innerHTML = html; $(s).value = S.slug; });
-}
-async function cambiaPagina(e) {
-  if (e.target.value === '__nuova') { e.target.value = S.slug; return vai('nuova'); }
+async function ricarica() { await caricaPagine(); await caricaPagina(S.slug); mostra(); }
+function riempiSelettore() {}
+async function apriPagina(slug, vista = 'panoramica') {
   $('#vista').innerHTML = '<p class="mute">Carico…</p>';
-  await caricaPagina(e.target.value); riempiSelettore();
-  if (S.vista === 'nuova') S.vista = 'panoramica';
-  mostra();
+  if (slug !== S.slug) await caricaPagina(slug);
+  vai(vista);
 }
+
+VISTE.pagine = async el => {
+  el.innerHTML = `${intesta('Pagine social', 'Instagram, Facebook e TikTok di ogni pagina: scegli quella da gestire', `<button class="btn primario" id="pg-nuova">${icona('plus')}Nuova pagina</button>`)}
+    ${S.pagine.length > 1 ? `<div class="salta"><div class="selettore"><select id="pg-salta" aria-label="Vai a una pagina"><option value="">Vai a una pagina…</option>${S.pagine.map(p => `<option value="${esc(p.slug)}">${esc(p.dati.nome || p.slug)}</option>`).join('')}</select></div></div>` : ''}
+    <div id="pg-elenco"><p class="mute">Carico…</p></div>`;
+  $('#pg-nuova').onclick = () => vai('nuova');
+  if ($('#pg-salta')) $('#pg-salta').onchange = e => e.target.value && apriPagina(e.target.value);
+  if (!S.pagine.length) { $('#pg-elenco').innerHTML = `<div class="card"><div class="vuoto">Nessuna pagina collegata. Premi “Nuova pagina” e segui i passi.</div></div>`; return; }
+  const ora = adessoStr();
+  const info = await Promise.all(S.pagine.map(async p => {
+    const pp = percorsi(p);
+    const [ve, tk, cal] = await Promise.all([leggiFile(`account/${p.slug}/verifica.json`), leggiFile(`account/${p.slug}/tiktok.json`), leggiFile(pp.calendario)].map(x => x.catch(() => ({testo: null}))));
+    let voci = []; try { voci = (jsyaml.load(cal.testo || '') || {}).contenuti || []; } catch {}
+    const futuri = voci.map(v => ({...v, quando: String(v.quando)})).filter(v => v.quando >= ora).sort((a, b) => a.quando.localeCompare(b.quando));
+    let v = null, t = null; try { v = ve.testo ? JSON.parse(ve.testo) : null; } catch {} try { t = tk.testo ? JSON.parse(tk.testo) : null; } catch {}
+    return {p, v, t, futuri};
+  }));
+  $('#pg-elenco').innerHTML = `<div class="griglia-pj">${info.map(({p, v, t, futuri}) => {
+    const d = p.dati, acceso = d.attivo !== false, meta = v ? v.controlli?.[0]?.ok !== false : !!d.page_id;
+    const [cls, txt] = !acceso ? ['', 'Spenta'] : v && v.ok === false ? ['warn', 'Da controllare'] : ['ok', 'Attiva'];
+    const pr = futuri[0];
+    const quando = pr ? new Date(pr.quando.replace(' ', 'T')).toLocaleString('it-IT', {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '';
+    return `<div class="card card-pj" data-pg="${esc(p.slug)}" role="button" tabindex="0">
+      <div class="card-testa"><h3>${esc(d.nome || p.slug)}</h3><span class="badge ${cls}">${txt}</span></div>
+      <div class="piatt">
+        <span class="pf ig ${meta && (v?.instagram || d.page_id) ? 'on' : ''}"><i></i>Instagram${v?.instagram ? ' @' + esc(v.instagram) : ''}</span>
+        <span class="pf fb ${meta && d.page_id ? 'on' : ''}"><i></i>Facebook</span>
+        <span class="pf tt ${t?.collegato ? 'on' : ''}"><i></i>TikTok${t?.collegato && t.username ? ' @' + esc(t.username) : t?.collegato ? '' : ' · da collegare'}</span>
+      </div>
+      <div class="chips"><span class="chip">📅 ${futuri.length} programmati</span>${futuri.filter(x => x.quando.startsWith(oggi())).length ? `<span class="chip">Oggi ${futuri.filter(x => x.quando.startsWith(oggi())).length}</span>` : ''}</div>
+      <div class="prossimo">${pr ? `Prossimo: <b>${esc((pr.tipo ? pr.tipo[0].toUpperCase() + pr.tipo.slice(1) : "Contenuto") + (pr.etichetta ? " · " + pr.etichetta : ""))}</b> · ${esc(quando)}` : 'Nessun contenuto programmato'}</div>
+      <div class="riga-btn" style="margin-top:12px">${VISTE_PAGINA.map(([vv, ic, tt]) => `<button class="btn piccolo" data-pg-v="${vv}">${icona(ic)}${tt}</button>`).join('')}</div>
+    </div>`;
+  }).join('')}</div>`;
+  $$('[data-pg]', el).forEach(c => {
+    c.onclick = e => { const b = e.target.closest('[data-pg-v]'); apriPagina(c.dataset.pg, b ? b.dataset.pgV : 'panoramica'); };
+    c.onkeydown = e => { if (e.key === 'Enter') apriPagina(c.dataset.pg); };
+  });
+};
+
+/* Tema chiaro / scuro */
+function temaAttuale() {
+  const t = document.documentElement.dataset.tema;
+  return t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'scuro' : 'chiaro');
+}
+function aggiornaTema() {
+  const scuro = temaAttuale() === 'scuro';
+  $$('.btn-tema').forEach(b => { $('use', b).setAttribute('href', scuro ? '#i-sun' : '#i-moon'); const sp = $('span', b); if (sp) sp.textContent = scuro ? 'Tema chiaro' : 'Tema scuro'; b.title = scuro ? 'Passa al tema chiaro' : 'Passa al tema scuro'; });
+  const m = $('#meta-tema'); if (m) m.content = scuro ? '#0e1015' : '#f6f7f9';
+}
+function cambiaTema() {
+  const nuovo = temaAttuale() === 'scuro' ? 'chiaro' : 'scuro';
+  document.documentElement.dataset.tema = nuovo;
+  try { localStorage.setItem('sm-tema', nuovo); } catch {}
+  aggiornaTema();
+}
+$$('.btn-tema').forEach(b => b.onclick = cambiaTema);
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', aggiornaTema);
+aggiornaTema();
 
 async function entra() {
   $('#login').hidden = true; $('#app').hidden = false;
@@ -1845,7 +1924,6 @@ async function entra() {
   await caricaPagine();
   let pref = null; try { pref = localStorage.getItem('sm-pagina'); } catch {}
   await caricaPagina(S.pagine.some(p => p.slug === pref) ? pref : S.pagine[0]?.slug);
-  riempiSelettore();
   const h = location.hash.slice(1); if (VISTE[h]) S.vista = h;
   mostra();
   completaTikTok();
@@ -1885,15 +1963,15 @@ $('#login-form').onsubmit = async e => {
 };
 const esci = () => { try { localStorage.removeItem('sm-accesso'); } catch {} location.hash = ''; location.reload(); };
 $('#btn-esci').onclick = esci;
-$('#sel-pagina').onchange = cambiaPagina;
-$('#sel-pagina-m').onchange = cambiaPagina;
-$('#btn-menu-m').onclick = () => {
-  apri(`<h2>Menu</h2><div class="nav" style="margin-top:10px">
-    <button data-m="nuova">${icona('plus')}Nuova pagina</button><button data-m="guida">${icona('book')}Guida</button><button data-m="esci">${icona('out')}Esci</button></div>
+function menuAltro() {
+  const scuro = temaAttuale() === 'scuro';
+  apri(`<h2>Altro</h2><div class="nav" style="margin-top:10px">
+    <button data-m="nuova">${icona('plus')}Nuova pagina</button><button data-m="guida">${icona('book')}Guida</button>
+    <button data-m="tema">${icona(scuro ? 'sun' : 'moon')}${scuro ? 'Tema chiaro' : 'Tema scuro'}</button><button data-m="esci">${icona('out')}Esci</button></div>
     <div class="riga-btn"><span class="spazio"></span><button class="btn" data-chiudi>Chiudi</button></div>`);
-  $$('[data-m]').forEach(b => b.onclick = () => { chiudi(); b.dataset.m === 'esci' ? esci() : vai(b.dataset.m); });
-};
-$$('#schede button').forEach(b => b.onclick = () => vai(b.dataset.v));
+  $$('[data-m]').forEach(b => b.onclick = () => { chiudi(); const m = b.dataset.m; m === 'esci' ? esci() : m === 'tema' ? cambiaTema() : vai(m); });
+}
+$$('#schede button').forEach(b => b.onclick = () => b.dataset.v === 'altro' ? menuAltro() : vai(b.dataset.v));
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (VISTE[h] && h !== S.vista) { S.vista = h; mostra(); } });
 
 prendiRitornoTikTok();
