@@ -1017,7 +1017,16 @@ async function salvaVoceVideo(v, msg) {
   return scriviFile(`video/coda/${v.id}.json`, JSON.stringify(dati, null, 1) + '\n', _sha, msg);
 }
 function richiestaEditing(v) {
-  return `Prendi da Google Drive, cartella "Video Claude", il file "${v.nome_drive || v.nome}" e montalo come al solito.${v.nota ? ' Note: ' + v.nota : ''}`;
+  const nome = v.nome_drive || v.nome;
+  const note = v.nota ? `\nNote per il montaggio: ${v.nota}` : '';
+  if (v.link_pubblico) return `Monta questo video in Canva, come al solito.
+1. Importa in Canva il video da questo link pubblico (upload-asset-from-url), con nome "${nome}":
+${v.link_pubblico}
+2. Crea un video verticale 9:16 con questo video come base.
+3. Aggiungi sopra le scritte, le emoji e lo stile che usiamo di solito.${note}
+4. Quando hai finito dammi il link del design Canva, così lo controllo ed esporto l'MP4.`;
+  return `Monta in Canva il file "${nome}" che trovi su Google Drive nella cartella "Video Claude", come al solito.${note}
+Quando hai finito dammi il link del design Canva.`;
 }
 
 VISTE.video = async el => {
@@ -1026,8 +1035,9 @@ VISTE.video = async el => {
   const collegato = segreti.includes('VIDEO_PONTE');
   el.innerHTML = `${intesta('Video', collegato ? `<span class="badge ok">Google Drive collegato</span>${ponte?.account ? `<span>${esc(ponte.account)}</span>` : ''}` : '<span class="badge warn">Google Drive da collegare</span>',
       `${ponte?.cartella_url ? `<a class="btn" href="${esc(ponte.cartella_url)}" target="_blank" rel="noopener">Apri cartella Drive</a>` : ''}<button class="btn" id="vd-collega">${collegato ? 'Impostazioni' : 'Collega Google Drive'}</button>`)}
-    <p class="piccolo-t" style="margin-top:-12px">I video finiscono nella cartella <b>Video Claude</b> del tuo Google Drive. Poi nella tua chat per l'editing chiedi di prenderli da lì.</p>
+    <p class="piccolo-t" style="margin-top:-12px">I video finiscono nella cartella <b>Video Claude</b> del tuo Google Drive. Poi premi “Copia per Canva” e incolla la richiesta nella tua chat per l'editing: Claude importa il video in Canva e lo monta.</p>
     ${collegato ? '' : '<p class="nota warn">Prima di tutto collega Google Drive (una volta sola, 3 minuti): premi “Collega Google Drive”.</p>'}
+    <div id="vd-avviso"></div>
     <div class="griglia2 pari">
       <div class="card">
         <h3>Carica video o audio</h3>
@@ -1055,6 +1065,9 @@ VISTE.video = async el => {
     const box = $('#vd-coda'); if (!box) return;
     let coda; try { coda = await leggiCoda(); } catch (e) { box.innerHTML = `<div class="vuoto errore">${esc(e.message)}</div>`; return; }
     S.codaVideo = coda;
+    const av = $('#vd-avviso');
+    if (av) av.innerHTML = coda.some(v => v.stato === 'fatto' && v.avviso && !v.link_pubblico)
+      ? `<p class="nota warn">Per mandare i video a Canva serve un passaggio una volta sola: nel tuo Google Drive condividi la cartella <b>Video Claude</b> come <b>Editor</b> con <span class="codice">${esc(S.motore.drive_email || "l'account del bot")}</span>. I prossimi video avranno il link per Canva.</p>` : '';
     box.innerHTML = coda.map(v => {
       const [cls, txt] = STATI_VIDEO[v.stato] || ['', v.stato];
       const quando = new Date(v.creato).toLocaleString('it-IT', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
@@ -1064,14 +1077,14 @@ VISTE.video = async el => {
           <div class="sotto"><span class="badge ${cls}">${txt}</span><span>${esc(quando)}</span>${v.dimensione ? `<span>${pesoLeggibile(v.dimensione)}</span>` : ''}${v.nota ? `<span title="${esc(v.nota)}">📝 ${esc(v.nota.slice(0, 40))}${v.nota.length > 40 ? '…' : ''}</span>` : ''}</div>
           ${v.errore && v.stato === 'errore' ? `<div class="piccolo-t errore" style="margin-top:4px">${esc(v.errore)}</div>` : ''}</div>
         <div class="azioni">
-          ${v.drive_link ? `<a class="btn piccolo" href="${esc(v.drive_link)}" target="_blank" rel="noopener">Apri</a><button class="btn piccolo" data-a="copia">Copia richiesta</button>` : ''}
+          ${v.drive_link ? `<a class="btn piccolo" href="${esc(v.drive_link)}" target="_blank" rel="noopener">Apri</a><button class="btn piccolo ${v.link_pubblico ? 'primario' : ''}" data-a="copia" title="${v.link_pubblico ? 'Richiesta per Canva con il link del video' : 'Manca il link per Canva'}">Copia per Canva</button>` : ''}
           ${v.stato === 'errore' && (v.tipo === 'link' || v.parti?.length) ? '<button class="btn piccolo" data-a="riprova">Riprova</button>' : ''}
           <button class="btn piccolo fantasma" data-a="elimina" title="Toglie dalla coda (il file su Drive resta)">✕</button>
         </div></div>`;
     }).join('') || '<div class="vuoto">Nessun video ancora. Carica un file o incolla un link.</div>';
     $$('[data-v]', box).forEach(r => {
       const v = coda.find(x => x.id === r.dataset.v);
-      $('[data-a=copia]', r)?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(richiestaEditing(v)); avviso('Richiesta copiata: incollala nella chat per l\'editing'); } catch { apri(`<h2>Richiesta per Claude</h2><p class="codice" style="display:block;padding:12px">${esc(richiestaEditing(v))}</p><div class="riga-btn"><button class="btn" data-chiudi>Chiudi</button></div>`); } });
+      $('[data-a=copia]', r)?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(richiestaEditing(v)); avviso('Richiesta copiata: incollala nella chat per l\'editing con Canva'); } catch { apri(`<h2>Richiesta per Claude</h2><p class="codice" style="display:block;padding:12px">${esc(richiestaEditing(v))}</p><div class="riga-btn"><button class="btn" data-chiudi>Chiudi</button></div>`); } });
       $('[data-a=riprova]', r)?.addEventListener('click', async e => {
         e.target.disabled = true;
         try { await salvaVoceVideo({...v, stato: 'in_attesa', errore: null}, `Video: riprova ${v.id}`); await avviaVideo(); avviso('Riprovo: pronto tra 1-3 minuti'); disegna(); }
@@ -1137,10 +1150,14 @@ function collegaDrive(gia) {
     </ol>
     <div id="cd-esito"></div>
     <div class="riga-btn"><span class="spazio"></span><button class="btn fantasma" data-chiudi>Chiudi</button><button class="btn primario" id="cd-ok">Collega</button></div>
-    ${gia ? `<hr style="border:0;border-top:1px solid var(--bordo);margin:24px 0 8px"><h3>Cookie di Instagram (facoltativo)</h3>
+    ${gia ? `<hr style="border:0;border-top:1px solid var(--bordo);margin:24px 0 8px"><h3>Link per Canva</h3>
+      <p class="piccolo-t">Canva importa i video solo da un link pubblico. Per crearlo da solo, il bot deve poter gestire la cartella: nel tuo Drive apri <b>Video Claude</b> → Condividi → aggiungi questo indirizzo come <b>Editor</b> (togli “Invia notifica”). Chi non ha il link non vede niente.</p>
+      ${copiabile(S.motore.drive_email || '')}
+      <hr style="border:0;border-top:1px solid var(--bordo);margin:24px 0 8px"><h3>Cookie di Instagram (facoltativo)</h3>
       <p class="piccolo-t">Se Instagram chiede l'accesso per scaricare un reel, incolla qui il contenuto di un file cookies.txt esportato dal browser con il tuo Instagram aperto (estensione “Get cookies.txt LOCALLY”). Meglio un profilo secondario. Viene salvato cifrato.</p>
       <textarea id="cd-cookie" placeholder="# Netscape HTTP Cookie File …" style="min-height:70px"></textarea>
       <div class="riga-btn"><button class="btn" id="cd-cookie-ok">Salva cookie</button></div>` : ''}`);
+  collegaCopia($('#modale-corpo'));
   $('#cd-copia').onclick = async () => { try { await navigator.clipboard.writeText(codiceGoogle(segreto)); avviso('Codice copiato'); } catch { $('#cd-codice').select(); avviso('Selezionato: copialo a mano', true); } };
   $('#cd-cookie-ok')?.addEventListener('click', async e => {
     const v = $('#cd-cookie').value.trim(); if (!v.includes('instagram')) return avviso('Non sembrano cookie di Instagram', true);
@@ -1234,7 +1251,8 @@ VISTE.guida = async el => {
     <li><b>Collega Google Drive</b> (una volta sola): scheda <a href="#" data-vai="video">Video</a> → “Collega Google Drive” e segui i 5 passi. Nel tuo Drive compare la cartella <b>Video Claude</b>.</li>
     <li><b>Carica</b> video o audio dal telefono o dal computer, oppure <b>incolla un link</b> di TikTok, Reel o Shorts e premi “Salva e scarica”. Nelle note puoi scrivere come vuoi il montaggio.</li>
     <li>Dopo 1-3 minuti il file è su Drive (stato <b>Su Drive</b>). Le note finiscono anche nella descrizione del file.</li>
-    <li>Premi <b>Copia richiesta</b> e incollala nella tua chat di Claude per l'editing: prende il file da Google Drive e lo monta.</li>
+    <li><b>Una volta sola</b>: condividi la cartella <b>Video Claude</b> come <b>Editor</b> con <span class="codice">${esc(S.motore.drive_email || "l'account del bot")}</span>. Così ogni video ha un link che Canva può importare.</li>
+    <li>Premi <b>Copia per Canva</b> e incolla la richiesta nella tua chat di Claude per l'editing, con Canva collegato: importa il video in Canva, aggiunge scritte ed emoji secondo le note e ti dà il link del design.</li>
   </ol>
   <p class="piccolo-t">Instagram a volte chiede l'accesso per scaricare i reel: in quel caso puoi aggiungere i cookie in Video → Impostazioni. TikTok di solito funziona sempre.</p>
 
