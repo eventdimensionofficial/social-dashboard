@@ -1186,8 +1186,8 @@ function richiestaEditing(v) {
     : `1. Prendi da Google Drive, cartella "Video Claude", ${files.length > 1 ? 'i file' : 'il file'} ${files.map(f => `"${f.nome}"`).join(', ')}.`;
   const cosa = {
     reel: `2. Crea un video verticale 9:16 (1080×1920) con il video come base.\n3. Aggiungi sopra le scritte, le emoji e lo stile che usiamo di solito.`,
-    post: `2. Crea un post Instagram statico 4:5 (1080×1350), senza video: parti dalla grafica importata e rifalla o modificala nel nostro stile (testi, colori, logo).\n3. Se la grafica è di altri, usala solo come spunto: rifai testi e impaginazione da zero.`,
-    carosello: `2. Crea un carosello Instagram 4:5 (1080×1350), una pagina per ogni immagine, nello stesso ordine, con uno stile coerente su tutte le pagine.\n3. Se le grafiche sono di altri, usale solo come spunto: rifai testi e impaginazione da zero.`,
+    post: `2. Crea un post Instagram statico 4:5 (1080×1350), senza video: parti dalla grafica importata e modificala o abbelliscila nel nostro stile (testi, colori, logo).\n3. È un contenuto di un partner con cui lavoriamo: puoi usarlo e modificarlo liberamente.`,
+    carosello: `2. Crea un carosello Instagram 4:5 (1080×1350), una pagina per ogni immagine, nello stesso ordine, modificando o abbellendo le grafiche con uno stile coerente su tutte le pagine.\n3. Sono contenuti di un partner con cui lavoriamo: puoi usarli e modificarli liberamente.`,
     storia: files.some(f => f.tipo === 'video')
       ? `2. Crea una storia video 9:16 (1080×1920) con il video come base, con scritte ed emoji nel nostro stile.`
       : `2. Crea una storia statica 9:16 (1080×1920) nel nostro stile, lasciando libera la zona in alto e in basso per gli sticker.`,
@@ -1224,7 +1224,7 @@ VISTE.video = async el => {
         <label>Cosa vuoi ottenere<select id="vd-formato-l">${Object.entries(FORMATI_V).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
         <label>Note per l'editing (facoltative)<input id="vd-nota-l" placeholder="es. usalo come base, togli la scritta originale"></label>
         <div class="riga-btn"><button class="btn primario" id="vd-scarica">Salva e scarica</button></div>
-        <p class="aiuto-campo">Le storie di Instagram e molti post si scaricano solo con i cookie di Instagram (Impostazioni in alto). Usa contenuti tuoi o di cui hai i diritti, oppure come spunto: ripubblicare quelli di altri può violare il loro copyright.</p>
+        <p class="aiuto-campo">Le storie di Instagram e molti post si scaricano solo con i cookie di Instagram (Impostazioni in alto). Usa contenuti tuoi o dei partner con cui lavori.</p>
       </div>
     </div>
     <div class="card" style="margin-top:20px">
