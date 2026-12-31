@@ -202,6 +202,7 @@ VISTE.panoramica = async el => {
           </div>
         </div>
         <div class="card" id="box-verifica"></div>
+        <div class="card" id="box-consumo"></div>
         <div class="card"><h3>Ultime esecuzioni</h3><div id="esecuzioni" class="piccolo-t">Carico…</div></div>
       </div>
     </div>`;
@@ -209,6 +210,7 @@ VISTE.panoramica = async el => {
   $('#pn-nuovo').onclick = () => editor(null);
   $('#pn-cal').onclick = () => vai('calendario');
   boxVerifica($('#box-verifica'));
+  boxConsumo($('#box-consumo'));
   leggiVariabile('PUBBLICAZIONE_ATTIVA').then(v => $('#sw-globale').checked = v === 'si').catch(() => {});
   $('#sw-globale').onchange = async e => {
     try { await scriviVariabile('PUBBLICAZIONE_ATTIVA', e.target.checked ? 'si' : 'no'); avviso(e.target.checked ? 'Pubblicazione automatica accesa' : 'Pubblicazione automatica spenta'); }
@@ -268,6 +270,28 @@ async function verificaPagina(slug, box) {
   return null;
 }
 
+// ---- consumo minuti GitHub (stato/consumo.json, scritto dal motore ogni 6 ore)
+async function boxConsumo(box) {
+  const f = await leggiFile('stato/consumo.json').catch(() => ({testo: null}));
+  const c = f.testo ? JSON.parse(f.testo) : null;
+  const lim = Number(S.motore.minuti_mese || c?.limite || 2000);
+  if (!c) { box.innerHTML = '<h3>Consumo GitHub</h3><p class="piccolo-t">Il primo conteggio arriva entro qualche ora.</p>'; return; }
+  const pct = Math.min(100, Math.round(c.minuti / lim * 100)), prev = Math.round(c.previsti_fine_mese || 0);
+  const cls = c.minuti >= lim * 0.95 ? 'ko' : c.minuti >= lim * 0.8 || prev > lim ? 'warn' : 'ok';
+  box.innerHTML = `<div class="card-testa"><h3>Consumo GitHub</h3><span class="badge ${cls}">${pct}%</span></div>
+    <p style="margin:0 0 8px"><b>${c.minuti}</b> <span class="mute">minuti su ${lim} questo mese · previsti a fine mese ~${prev}</span></p>
+    <div class="barra"><span style="width:${pct}%;${cls === 'ko' ? 'background:var(--ko)' : cls === 'warn' ? 'background:var(--warn)' : ''}"></span></div>
+    <p class="piccolo-t" style="margin-top:10px">Se i minuti finiscono il bot si ferma fino al 1° del mese. Ti avvisa su ntfy all'80% e al 95%. Controlla il tuo piano su <a href="https://github.com/settings/billing/summary" target="_blank" rel="noopener">GitHub → Billing</a>.</p>
+    <label style="margin-top:6px">Minuti inclusi nel tuo piano<select id="cs-lim">
+      ${[[2000, 'Free · 2000'], [3000, 'Pro · 3000'], [50000, 'Team/Enterprise · 50000']].map(([v, t]) => `<option value="${v}" ${v === lim ? 'selected' : ''}>${t}</option>`).join('')}
+      ${[2000, 3000, 50000].includes(lim) ? '' : `<option value="${lim}" selected>${lim}</option>`}</select></label>
+    <p class="aiuto-campo">Conteggio del ${esc(new Date(c.aggiornato).toLocaleString('it-IT', {dateStyle: 'short', timeStyle: 'short'}))} · ${c.esecuzioni} esecuzioni (stima, GitHub arrotonda ogni lavoro al minuto)</p>`;
+  $('#cs-lim', box).onchange = async e => {
+    try { await salvaMotore({...S.motore, minuti_mese: Number(e.target.value)}); avviso('Limite salvato'); boxConsumo(box); }
+    catch (x) { avviso('Non riuscito: ' + x.message, true); }
+  };
+}
+
 function isoMenoGiorni(n) { const d = new Date(Date.now() - n * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} 00:00`; }
 async function esecuzioni() {
   const box = $('#esecuzioni'); if (!box) return;
@@ -315,14 +339,142 @@ VISTE.calendario = async el => {
   const orari = [...new Set(S.cal.voci.filter(v => v.quando >= ora).map(v => v.quando.slice(11, 16)))].sort();
   el.innerHTML = `
     ${intesta('Calendario', `${S.cal.voci.filter(v => v.quando >= ora).length} contenuti in programma`,
-      `<button class="btn" id="cal-orari">Cambia un orario in blocco</button><button class="btn primario" id="cal-nuovo">${icona('plus')}Nuovo contenuto</button>`)}
+      `<button class="btn" id="cal-orari">Cambia un orario in blocco</button><button class="btn" id="cal-riempi">Riempi la settimana</button><button class="btn primario" id="cal-nuovo">${icona('plus')}Nuovo contenuto</button>`)}
     <label class="check" style="margin:0"><input type="checkbox" id="cal-passati" ${S.mostraPassati ? 'checked' : ''}> Mostra anche i giorni passati</label>
     ${Object.entries(gruppi).map(([g, vv]) => `<div class="giorno">${esc(etichettaGiorno(g))}<span>${vv.length} contenuti</span></div><div class="lista">${vv.map(rigaVoce).join('')}</div>`).join('') || '<div class="lista" style="margin-top:20px"><div class="vuoto">Nessun contenuto in programma. Premi “Nuovo contenuto” per iniziare.</div></div>'}`;
   collegaVoci(el);
   $('#cal-nuovo').onclick = () => editor(null);
+  $('#cal-riempi').onclick = () => S.grafiche.length ? riempiSettimana() : avviso('Prima aggiorna le grafiche da Drive', true);
   $('#cal-passati').onchange = e => { S.mostraPassati = e.target.checked; mostra(); };
   $('#cal-orari').onclick = () => orari.length ? orariInBlocco(orari) : avviso('Nessun contenuto futuro da spostare', true);
 };
+
+// ------------------------------------------------------------------ riempi la settimana
+const dataStr = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function orariAbituali(tipo, quanti) {
+  const c = {};
+  S.cal.voci.filter(v => v.tipo === tipo).forEach(v => { const o = v.quando.slice(11, 16); c[o] = (c[o] || 0) + 1; });
+  return Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, quanti).map(x => x[0]).sort();
+}
+function riempiSettimana() {
+  const domani = new Date(Date.now() + 864e5);
+  const stagione = new Date().getMonth() === 0 || (new Date().getMonth() === 11 && new Date().getDate() === 31);
+  const escludi = 'evidenza' + (stagione ? ', capodanno, countdown, natale, il 31, 31 dicembre' : '');
+  const righe = [
+    ['storia', 'Storie', orariAbituali('storia', 4).join(', ') || '13:00, 15:30, 17:30, 21:00', 'ogni'],
+    ['post', 'Post', orariAbituali('post', 1).join(', ') || '19:00', 'ogni'],
+    ['reel', 'Reel', orariAbituali('reel', 1).join(', ') || '19:00', 'no'],
+  ];
+  apri(`<h2>Riempi la settimana</h2>
+    <p class="mute">Propongo i contenuti per gli orari liberi usando le grafiche mai usate (o usate da più tempo) e i testi dei post passati. Prima di salvare li controlli uno per uno.</p>
+    <div class="due">
+      <label>Dal giorno<input type="date" id="rs-dal" value="${dataStr(domani)}"></label>
+      <label>Per quanti giorni<input type="number" id="rs-giorni" value="7" min="1" max="31"></label>
+    </div>
+    ${righe.map(([k, t, o, f]) => `<div class="due" style="align-items:end">
+      <label>${t}: orari<input id="rs-o-${k}" value="${esc(o)}" placeholder="es. 13:00, 21:00"></label>
+      <label>Quando<select id="rs-f-${k}"><option value="ogni" ${f === 'ogni' ? 'selected' : ''}>Ogni giorno</option><option value="alterni">Giorni alterni</option><option value="weekend">Solo venerdì-domenica</option><option value="no" ${f === 'no' ? 'selected' : ''}>Mai</option></select></label></div>`).join('')}
+    <label>Escludi grafiche e testi che contengono (separati da virgola)<input id="rs-escludi" value="${esc(escludi)}" placeholder="es. capodanno, countdown"></label>
+    <p class="aiuto-campo">Utile per non riproporre contenuti di eventi già passati.</p>
+    <div class="riga-btn"><span class="spazio"></span><button class="btn fantasma" data-chiudi>Annulla</button><button class="btn primario" id="rs-proponi">Proponi</button></div>`);
+  $('#rs-proponi').onclick = () => {
+    const parole = $('#rs-escludi').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+    const schema = Object.fromEntries(righe.map(([k]) => [k, {orari: $('#rs-o-' + k).value.split(/[,\s]+/).filter(x => /^\d{1,2}:\d\d$/.test(x)).map(x => x.padStart(5, '0')), freq: $('#rs-f-' + k).value}]));
+    const proposte = proponi($('#rs-dal').value, Math.min(31, Math.max(1, +$('#rs-giorni').value || 7)), schema, parole);
+    anteprimaRiempi(proposte);
+  };
+}
+function proponi(dal, giorni, schema, parole) {
+  const vietato = t => parole.some(p => String(t || '').toLowerCase().includes(p));
+  const ultimoUso = {};
+  S.cal.voci.forEach(v => [].concat(v.file || []).forEach(f => { if (!ultimoUso[f] || v.quando > ultimoUso[f]) ultimoUso[f] = v.quando; }));
+  const occupati = new Set(S.cal.voci.map(v => v.quando));
+  const limite14 = dataStr(new Date(new Date(dal).getTime() - 14 * 864e5));
+  const adatta = (f, tipo) => {
+    const nome = (f.percorso + ' ' + f.nome).toLowerCase();
+    if (vietato(nome)) return false;
+    if (tipo === 'reel') return f.tipo === 'video';
+    if (f.tipo !== 'immagine') return false;
+    return tipo === 'storia' ? /stor/.test(nome) : !/stor/.test(nome);
+  };
+  const ordina = arr => arr.slice().sort((a, b) => (ultimoUso[a.id] || '') .localeCompare(ultimoUso[b.id] || ''));
+  const pool = {};
+  for (const tipo of ['storia', 'post', 'reel']) {
+    let p = S.grafiche.filter(f => adatta(f, tipo) && !(ultimoUso[f.id] && ultimoUso[f.id] >= limite14));
+    if (!p.length && tipo === 'storia') p = S.grafiche.filter(f => f.tipo === 'immagine' && !vietato(f.percorso + f.nome));
+    pool[tipo] = ordina(p);
+  }
+  const testi = [];
+  S.cal.voci.filter(v => ['post', 'carosello', 'reel'].includes(v.tipo) && v.testo && !vietato(v.testo)).sort((a, b) => a.quando.localeCompare(b.quando))
+    .forEach(v => { if (!testi.includes(v.testo)) testi.push(v.testo); });
+  let iTesto = 0;
+  const usati = new Set(), out = [];
+  for (let g = 0; g < giorni; g++) {
+    const d = new Date(new Date(dal + 'T12:00:00').getTime() + g * 864e5), giorno = dataStr(d), dow = d.getDay();
+    for (const [tipo, {orari, freq}] of Object.entries(schema)) {
+      if (freq === 'no' || (freq === 'alterni' && g % 2) || (freq === 'weekend' && ![5, 6, 0].includes(dow))) continue;
+      for (const o of orari) {
+        const quando = `${giorno} ${o}`;
+        if (occupati.has(quando) || quando <= adessoStr()) continue;
+        const f = pool[tipo].find(x => !usati.has(x.id));
+        if (!f) { out.push({quando, tipo, file: [], mancante: true}); continue; }
+        usati.add(f.id);
+        const v = {quando, tipo, file: [f.id], piattaforme: ['instagram', 'facebook'], _scegli: true};
+        if (tipo !== 'storia') v.testo = testi.length ? testi[(iTesto++) % testi.length] : '';
+        out.push(v);
+      }
+    }
+  }
+  out.sort((a, b) => a.quando.localeCompare(b.quando));
+  out.pool = pool; out.usati = usati;
+  return out;
+}
+function anteprimaRiempi(p) {
+  const validi = p.filter(v => !v.mancante), mancanti = p.length - validi.length;
+  apri(`<h2>Proposta: ${validi.length} contenuti</h2>
+    ${mancanti ? `<p class="nota warn">${mancanti} orari restano vuoti: non ci sono abbastanza grafiche adatte. Caricane altre su Drive o allarga i filtri.</p>` : ''}
+    ${!validi.length ? '<p class="mute">Niente da proporre: gli orari sono già occupati o mancano grafiche.</p>' : '<p class="piccolo-t">Togli la spunta a quelli che non vuoi, cambia grafica con ↻ e controlla i testi. Le grafiche di eventi passati vanno escluse.</p>'}
+    <div class="lista" id="rs-lista" style="margin-top:12px">${validi.map((v, i) => `<div class="voce" data-i="${i}" style="grid-template-columns:28px 44px minmax(0,1fr) auto;align-items:start">
+      <input type="checkbox" checked data-on style="width:18px;height:18px;margin-top:12px;accent-color:var(--acc)">
+      <span data-img>${anteprima(v.file[0]) ? `<img class="mini" src="${esc(anteprima(v.file[0]))}" alt="">` : '<div class="mini vuota">' + (v.tipo === 'reel' ? 'video' : '—') + '</div>'}</span>
+      <div><div class="tit">${esc(etichettaGiorno(v.quando.slice(0, 10)))} · ${esc(v.quando.slice(11))}</div>
+        <div class="sotto"><span class="tipo t-${esc(v.tipo)}">${esc(TIPI[v.tipo])}</span><span data-nome>${esc(nomeFile(v.file[0]))}</span></div>
+        ${v.tipo !== 'storia' ? `<textarea data-testo style="min-height:64px;margin-top:8px;font-size:13px" placeholder="Testo del post">${esc(v.testo || '')}</textarea>` : ''}</div>
+      <button class="btn piccolo fantasma" data-cambia title="Cambia grafica">↻</button></div>`).join('')}</div>
+    <p id="rs-err" class="nota ko" hidden></p>
+    <div class="riga-btn"><span class="spazio"></span><button class="btn fantasma" data-chiudi>Annulla</button>${validi.length ? '<button class="btn primario" id="rs-salva">Aggiungi al calendario</button>' : ''}</div>`);
+  $$('#rs-lista [data-i]').forEach(r => {
+    const v = validi[+r.dataset.i];
+    $('[data-cambia]', r).onclick = () => {
+      const altra = p.pool[v.tipo].find(x => !p.usati.has(x.id));
+      if (!altra) return avviso('Non ci sono altre grafiche adatte', true);
+      p.usati.delete(v.file[0]); p.usati.add(altra.id); v.file = [altra.id];
+      $('[data-img]', r).innerHTML = anteprima(altra.id) ? `<img class="mini" src="${esc(anteprima(altra.id))}" alt="">` : '<div class="mini vuota">—</div>';
+      $('[data-nome]', r).textContent = nomeFile(altra.id);
+    };
+  });
+  $('#rs-salva')?.addEventListener('click', async e => {
+    const scelti = [];
+    for (const r of $$('#rs-lista [data-i]')) {
+      if (!$('[data-on]', r).checked) continue;
+      const v = {...validi[+r.dataset.i]}; delete v._scegli;
+      if (v.tipo !== 'storia') {
+        v.testo = $('[data-testo]', r).value.trim();
+        if (!v.testo) { $('#rs-err').textContent = `Manca il testo del ${TIPI[v.tipo].toLowerCase()} di ${etichettaGiorno(v.quando.slice(0, 10))} alle ${v.quando.slice(11)}`; $('#rs-err').hidden = false; return; }
+      }
+      scelti.push(v);
+    }
+    if (!scelti.length) return avviso('Nessun contenuto selezionato', true);
+    e.target.disabled = true;
+    for (const v of scelti) {
+      const base = `${v.quando.slice(5, 7)}${v.quando.slice(8, 10)}-${v.tipo}-${slugify(nomeFile(v.file[0]).replace(/\.[a-z0-9]+$/i, '')) || 'contenuto'}`;
+      let id = base, n = 2; while (S.cal.voci.some(y => y.id === id)) id = `${base}-${n++}`;
+      S.cal.voci.push({id, ...v});
+    }
+    try { await salvaCalendario(`Dashboard: riempita la settimana (${scelti.length} contenuti)`); chiudi(); avviso(`${scelti.length} contenuti aggiunti al calendario`); mostra(); }
+    catch (x) { avviso(x.message, true); await ricarica(); }
+  });
+}
 
 function orariInBlocco(orari) {
   apri(`<h2>Cambia un orario in blocco</h2>
