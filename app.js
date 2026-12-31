@@ -1399,9 +1399,7 @@ VISTE.progetti = async el => {
       ${av !== null ? `<div class="riga-av"><span>Avanzamento</span><b>${av}%</b></div><div class="barra"><span style="width:${av}%"></span></div>` : ''}
       <div class="chips">
         ${c.sito ? `<span class="chip ${c.sito.ok ? '' : 'ko'}">${c.sito.ok ? 'Online' : 'Offline'}${st.uptime_30 != null ? ' · ' + st.uptime_30 + '%' : ''}</span>` : ''}
-        ${c.email?.non_lette != null ? `<span class="chip">📧 ${c.email.non_lette}</span>` : ''}
-        ${c.visite?.settimana ? `<span class="chip">👥 ${c.visite.settimana.utenti}/sett</span>` : ''}
-        ${c.vendite?.oggi != null ? `<span class="chip">💶 ${euro(c.vendite.oggi)} oggi</span>` : ''}
+        ${c.email?.non_lette != null ? `<span class="chip">📧 ${c.email.non_lette} da leggere</span>` : ''}
         ${prossima ? `<span class="chip ${prossima.giorni <= 7 ? 'ko' : ''}">⏰ ${esc(prossima.nome)} ${prossima.giorni}g</span>` : ''}
         ${(pr.dati.cose_da_fare || []).filter(x => !x.fatto).length ? `<span class="chip">☑︎ ${(pr.dati.cose_da_fare || []).filter(x => !x.fatto).length} da fare</span>` : ''}
       </div></button>`;
@@ -1410,7 +1408,7 @@ VISTE.progetti = async el => {
 };
 
 function nuovoProgetto() {
-  apri(`<h2>Nuovo progetto</h2><p class="mute">Bastano nome e dominio: email, visite, vendite e il resto li aggiungi dopo da “Impostazioni”.</p>
+  apri(`<h2>Nuovo progetto</h2><p class="mute">Bastano nome e dominio: email e il resto li aggiungi dopo da “Impostazioni”.</p>
     <label>Nome<input id="np-nome" placeholder="es. Ticket Dimension"></label>
     <label>Dominio<input id="np-dom" placeholder="es. ticketdimension.it" autocapitalize="none"></label>
     <p class="aiuto-campo">Senza https:// e senza www.</p>
@@ -1434,13 +1432,6 @@ function nuovoProgetto() {
   };
 }
 
-function righeControlli(c) {
-  const ordine = ['sito', 'https', 'dominio', 'dns', 'posta', 'liste_nere', 'email', 'velocita', 'visite', 'google', 'vendite', 'link', 'scadenze'];
-  const voci = ordine.filter(k => c[k]);
-  if (!voci.length) return '<p class="piccolo-t">Nessun controllo ancora. Premi “Controlla ora”.</p>';
-  return `<ul class="controlli">${voci.map(k => { const x = c[k]; const stato = x.errore ? 'attesa' : x.ok ? 'ok' : 'ko';
-    return `<li class="${stato}"><span class="esito">${stato === 'ok' ? '✓' : stato === 'ko' ? '!' : '?'}</span><div><b>${esc(x.titolo || k)}</b><div>${esc(x.dettaglio || '')}${x.errore ? ' (controllo non riuscito)' : ''} · ${esc(quandoBreve(x.quando))}</div></div></li>`; }).join('')}</ul>`;
-}
 function grafUptime(st) {
   const s = st?.storico_sito || {}; const giorni = Object.keys(s).sort().slice(-30);
   if (!giorni.length) return '';
@@ -1478,6 +1469,19 @@ function collegaElenchi(el, pr) {
   });
 }
 
+const GRUPPO_SITO = ['sito', 'https', 'dominio', 'dns', 'velocita', 'link'];
+const GRUPPO_POSTA = ['posta', 'liste_nere'];
+function righeControlli(c, chiavi) {
+  const voci = chiavi.filter(k => c[k]);
+  if (!voci.length) return '<p class="piccolo-t">Nessun controllo ancora. Premi “Controlla ora”.</p>';
+  return `<ul class="controlli">${voci.map(k => { const x = c[k]; const stato = x.errore ? 'attesa' : x.ok ? 'ok' : 'ko';
+    return `<li class="${stato}"><span class="esito">${stato === 'ok' ? '✓' : stato === 'ko' ? '!' : '?'}</span><div><b>${esc(x.titolo || k)}</b><div>${esc(x.dettaglio || '')}</div></div></li>`; }).join('')}</ul>`;
+}
+function dataMail(s) {
+  const d = new Date(s); if (isNaN(d)) return '';
+  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString('it-IT', {hour: '2-digit', minute: '2-digit'}) : d.toLocaleDateString('it-IT', {day: '2-digit', month: 'short'});
+}
+
 VISTE.progetto = async el => {
   if (!S.progetti) S.progetti = await leggiProgetti();
   const pr = S.progetti.find(p => p.slug === S.progetto);
@@ -1486,47 +1490,43 @@ VISTE.progetto = async el => {
   const [cls, txt] = SEMAFORO[st.semaforo] || ['', 'In attesa del primo controllo'];
   const av = avanzamento(d);
   const em = c.email?.caselle || [];
+  const daRisp = em.reduce((a, x) => a + (x.da_rispondere || 0), 0);
   el.innerHTML = `
     <p style="margin:0 0 8px"><a href="#" id="pj-indietro">← Progetti</a></p>
-    ${intesta(esc(d.nome || pr.slug), `<span class="badge ${cls}">${txt}</span>${d.dominio ? `<a href="${esc(d.sito || 'https://' + d.dominio)}" target="_blank" rel="noopener">${esc(d.dominio)} ↗</a>` : ''}${st.aggiornato ? `<span>· controllato ${esc(quandoBreve(st.aggiornato))}</span>` : ''}`,
-      `<button class="btn" id="pj-imp">Impostazioni</button><button class="btn primario" id="pj-ora">Controlla ora</button>`)}
+    ${intesta(esc(d.nome || pr.slug), `<span class="badge ${cls}">${txt}</span>${d.fase ? `<span class="badge nodot">${esc(d.fase)}</span>` : ''}${d.dominio ? `<a href="${esc(d.sito || 'https://' + d.dominio)}" target="_blank" rel="noopener">${esc(d.dominio)} ↗</a>` : ''}${st.aggiornato ? `<span>· controllato ${esc(quandoBreve(st.aggiornato))}</span>` : ''}`,
+      `<button class="btn" id="pj-imp">${icona('set')}Impostazioni</button><button class="btn primario" id="pj-ora">Controlla ora</button>`)}
     <div id="pj-attesa"></div>
     <div class="kpi">
       <div class="card"><span>Sito</span><b style="color:${c.sito ? (c.sito.ok ? 'var(--ok)' : 'var(--ko)') : 'inherit'}">${c.sito ? (c.sito.ok ? 'Online' : 'Offline') : '—'}</b><span id="pj-disp" class="piccolo-t" style="display:block;margin-top:6px">${d.sito || d.dominio ? 'Controllo dal tuo dispositivo…' : ''}</span></div>
       <div class="card"><span>Email da leggere</span><b>${c.email?.non_lette ?? '—'}</b></div>
-      <div class="card"><span>${c.vendite ? 'Vendite oggi' : 'Visitatori 7 giorni'}</span><b>${c.vendite ? euro(c.vendite.oggi) : c.visite?.settimana?.utenti ?? '—'}</b></div>
+      <div class="card"><span>Senza risposta (7 giorni)</span><b>${em.length ? daRisp : '—'}</b></div>
       <div class="card"><span>Avanzamento</span><b>${av ?? '—'}${av != null ? '%' : ''}</b></div>
     </div>
     <div class="griglia2">
       <div class="colonna">
-        <div class="card"><h3>Controlli</h3>${grafUptime(st)}${righeControlli(c)}</div>
-        ${em.length ? `<div class="card"><h3>Email</h3>${em.map(x => `<div class="casella">
-          <div class="card-testa" style="margin-bottom:6px"><b>${esc(x.nome)}</b>${x.ok ? `<span class="piccolo-t">${x.non_lette} da leggere · ${x.da_rispondere} senza risposta</span>` : '<span class="badge ko">Errore</span>'}</div>
-          ${x.ok ? (x.ultime || []).map(m => `<div class="mail"><b>${esc(m.da.replace(/<.*>/, '').trim() || m.da)}</b><span>${esc(m.oggetto)}</span></div>`).join('') || '<p class="piccolo-t">Nessuna email da leggere 🎉</p>' : `<p class="piccolo-t errore">${esc(x.dettaglio)}</p>`}
-          ${x.webmail ? `<a class="btn piccolo" style="margin-top:8px" href="${esc(x.webmail)}" target="_blank" rel="noopener">Apri webmail</a>` : ''}</div>`).join('')}</div>` : ''}
-        ${c.visite || c.google || c.vendite || c.velocita ? `<div class="card"><h3>Numeri</h3><table class="tab">
-          ${c.visite?.oggi ? `<tr><td>Visitatori oggi / 7 giorni</td><td><b>${c.visite.oggi.utenti}</b> / ${c.visite.settimana.utenti}</td></tr><tr><td>Pagine viste (7 giorni)</td><td>${c.visite.settimana.pagine}</td></tr>` : ''}
-          ${c.google?.click != null ? `<tr><td>Click da Google (28 giorni)</td><td><b>${c.google.click}</b> · ${c.google.impressioni} impressioni</td></tr>` : ''}
-          ${c.vendite?.oggi != null ? `<tr><td>Vendite oggi</td><td><b>${euro(c.vendite.oggi)}</b> · ${c.vendite.ordini_oggi} ordini</td></tr><tr><td>Vendite 7 giorni</td><td>${euro(c.vendite.settimana)} · ${c.vendite.ordini_settimana} ordini</td></tr>` : ''}
-          ${c.velocita?.punteggio != null ? `<tr><td>Velocità da telefono</td><td><b>${c.velocita.punteggio}</b>/100</td></tr>` : ''}
-          </table>${c.google?.ricerche?.length ? `<p class="piccolo-t" style="margin:12px 0 4px">Ricerche principali</p>${c.google.ricerche.map(q => `<div class="mail"><span>${esc(q.query)}</span><b>${q.click} click</b></div>`).join('')}` : ''}</div>` : ''}
+        <div class="card"><div class="card-testa"><h3>Stato del sito</h3>${st.uptime_30 != null ? `<span class="piccolo-t">online ${st.uptime_30}% (30 giorni)</span>` : ''}</div>${grafUptime(st)}${righeControlli(c, GRUPPO_SITO)}</div>
+        ${em.length ? em.map(x => `<div class="card">
+          <div class="card-testa"><h3>📧 ${esc(x.nome)} <span class="piccolo-t" style="font-weight:400">${esc(x.utente || '')}</span></h3>${x.webmail ? `<a class="btn piccolo" href="${esc(x.webmail)}" target="_blank" rel="noopener">Apri webmail</a>` : ''}</div>
+          ${x.ok ? `<div class="chips" style="margin:0 0 10px"><span class="chip">${x.non_lette} da leggere</span><span class="chip ${x.da_rispondere ? 'ko' : ''}">${x.da_rispondere} senza risposta</span></div>
+            <div class="mails">${(x.ultime || []).map(m => `<div class="mail2"><b>${esc((m.da || '').replace(/<.*>/, '').replace(/"/g, '').trim() || m.da)}</b><span>${esc(m.oggetto)}</span><time>${esc(dataMail(m.data))}</time></div>`).join('') || '<p class="piccolo-t">Nessuna email da leggere 🎉</p>'}</div>`
+          : `<p class="nota ko">${esc(x.dettaglio)}</p>`}</div>`).join('')
+        : `<div class="card"><h3>Email</h3><p class="piccolo-t">Nessuna casella collegata. Aggiungila da Impostazioni → Email.</p></div>`}
+        <div class="card"><h3>Posta del dominio</h3>${righeControlli(c, GRUPPO_POSTA)}</div>
         ${c.link?.rotti?.length ? `<div class="card"><h3>Link rotti</h3>${c.link.rotti.map(l => `<div class="mail"><span style="overflow-wrap:anywhere">${esc(l.link)}</span><b>${l.codice || 'errore'}</b></div>`).join('')}</div>` : ''}
       </div>
       <div class="colonna">
-        <div class="card"><h3>Fase</h3><div class="aggiungi" style="margin:0"><input id="pj-fase" value="${esc(d.fase || '')}" placeholder="es. Sviluppo, Lancio, Attivo"><button class="btn piccolo" id="pj-fase-ok">Salva</button></div></div>
         ${elencoModificabile(pr, 'traguardi', 'Avanzamento', {pct: av ?? 0, segnaposto: 'Nuovo traguardo (es. Sito online)'})}
         ${elencoModificabile(pr, 'cose_da_fare', 'Cose da fare', {segnaposto: 'Cosa c\'è da fare'})}
         ${elencoModificabile(pr, 'scadenze', 'Scadenze', {data: true})}
         ${elencoModificabile(pr, 'link', 'Link rapidi', {url: true})}
-        <div class="card"><h3>Pagine social</h3><div class="chips">${S.pagine.map(p => `<label class="chip sel-chip"><input type="checkbox" data-pg="${esc(p.slug)}" ${(d.pagine_social || []).includes(p.slug) ? 'checked' : ''}> ${esc(p.dati.nome || p.slug)}</label>`).join('') || '<span class="piccolo-t">Nessuna pagina</span>'}</div></div>
+        <div class="card"><h3>Pagine social</h3><div class="chips" style="margin:0">${S.pagine.map(p => `<label class="chip sel-chip"><input type="checkbox" data-pg="${esc(p.slug)}" ${(d.pagine_social || []).includes(p.slug) ? 'checked' : ''}> ${esc(p.dati.nome || p.slug)}</label>`).join('') || '<span class="piccolo-t">Nessuna pagina</span>'}</div></div>
         <div class="card"><h3>Note</h3><textarea id="pj-note" placeholder="Appunti sul progetto">${esc(d.note || '')}</textarea><div class="riga-btn" style="margin-top:10px"><button class="btn piccolo" id="pj-note-ok">Salva note</button></div></div>
       </div>
     </div>`;
   $('#pj-indietro').onclick = e => { e.preventDefault(); vai('progetti'); };
   if (d.sito || d.dominio) provaDalDispositivo(d.sito || `https://${d.dominio}`).then(r => { const x = $('#pj-disp'); if (x) x.innerHTML = r; });
   $('#pj-imp').onclick = () => impostazioniProgetto(pr);
-  $('#pj-ora').onclick = e => controllaProgetto(pr, e.target);
-  $('#pj-fase-ok').onclick = async () => { d.fase = $('#pj-fase').value.trim(); try { await salvaProgetto(pr, `Progetto ${pr.slug}: fase`); avviso('Salvato'); } catch (x) { avviso(x.message, true); } };
+  $('#pj-ora').onclick = e => controllaProgetto(pr, e.currentTarget);
   $('#pj-note-ok').onclick = async () => { d.note = $('#pj-note').value; try { await salvaProgetto(pr, `Progetto ${pr.slug}: note`); avviso('Note salvate'); } catch (x) { avviso(x.message, true); } };
   $$('[data-pg]', el).forEach(i => i.onchange = async () => {
     d.pagine_social = $$('[data-pg]', el).filter(x => x.checked).map(x => x.dataset.pg);
@@ -1566,44 +1566,55 @@ async function controllaProgetto(pr, b) {
 }
 
 function impostazioniProgetto(pr) {
-  const d = pr.dati, email = S.motore.drive_email || "l'account del bot";
+  const d = pr.dati;
   const caselle = (d.email || []).map(x => ({...x}));
-  const rigaCasella = (x, i) => `<div class="card" style="padding:14px;margin-top:10px" data-c="${i}">
+  const rigaCasella = (x, i) => `<div class="casella-ed" data-c="${i}">
+    <div class="card-testa" style="margin-bottom:4px"><b>${esc(x.nome || x.utente || 'Nuova casella')}</b><button class="btn piccolo fantasma" data-rimuovi type="button">Rimuovi</button></div>
     <div class="due"><label>Nome<input data-k="nome" value="${esc(x.nome || '')}" placeholder="es. Info"></label>
-    <label>Tipo<select data-k="tipo"><option value="imap" ${x.tipo !== 'gmail' ? 'selected' : ''}>Webmail del dominio (IMAP)</option><option value="gmail" ${x.tipo === 'gmail' ? 'selected' : ''}>Gmail</option></select></label></div>
+    <label>Tipo<select data-k="tipo"><option value="imap" ${x.tipo !== 'gmail' ? 'selected' : ''}>Webmail del dominio</option><option value="gmail" ${x.tipo === 'gmail' ? 'selected' : ''}>Gmail</option></select></label></div>
     <div class="due"><label>Indirizzo email<input data-k="utente" value="${esc(x.utente || '')}" autocapitalize="none" placeholder="info@dominio.it"></label>
-    <label>Server IMAP<input data-k="server" value="${esc(x.server || '')}" placeholder="${x.tipo === 'gmail' ? 'imap.gmail.com' : 'es. imaps.aruba.it'}"></label></div>
-    <div class="due"><label>Password${x.segreto ? ' (salvata: lascia vuoto per non cambiarla)' : ''}<input data-k="password" type="password" autocomplete="off" placeholder="${x.tipo === 'gmail' ? 'password per le app' : 'password della casella'}"></label>
-    <label>Link webmail (facoltativo)<input data-k="webmail" value="${esc(x.webmail || '')}" placeholder="https://webmail.aruba.it"></label></div>
-    <div class="riga-btn" style="margin-top:8px"><button class="btn piccolo pericolo" data-rimuovi type="button">Rimuovi casella</button></div></div>`;
-  apri(`<h2>Impostazioni · ${esc(d.nome)}</h2>
-    <h3 style="margin-top:18px">Sito</h3>
-    <div class="due"><label>Nome<input id="ip-nome" value="${esc(d.nome || '')}"></label><label>Dominio<input id="ip-dom" value="${esc(d.dominio || '')}" autocapitalize="none"></label></div>
-    <label>Indirizzo del sito<input id="ip-sito" value="${esc(d.sito || '')}" placeholder="https://…"></label>
-    <label class="check" style="margin-top:14px"><input type="checkbox" id="ip-bot" ${d.blocco_bot ? 'checked' : ''}> Il sito blocca i controlli automatici (es. SiteGround Anti-Bot)</label>
-    <p class="aiuto-campo">Attivalo se il controllo del sito dà errore 520 ma il sito per te funziona. Lo stato del sito lo verifica allora il tuo dispositivo quando apri il progetto.</p>
-    <label>Pagine importanti da controllare (una per riga: percorso | scritta che deve esserci)<textarea id="ip-pagine" style="min-height:70px" placeholder="/biglietti | Acquista&#10;/contatti | Scrivici">${esc((d.pagine_importanti || []).map(x => `${x.url} | ${x.testo || ''}`).join('\n'))}</textarea></label>
-    <div class="due"><label>Scadenza dominio (se non si trova da sola)<input id="ip-scad" type="date" value="${esc(d.scadenza_dominio || '')}"></label><label>Selettore DKIM (facoltativo)<input id="ip-dkim" value="${esc(d.dkim_selettore || '')}" placeholder="es. default, google"></label></div>
-    <label>Canale ntfy per gli avvisi (vuoto = quello di Riviera Xperience)<input id="ip-ntfy" value="${esc(d.ntfy || '')}"></label>
-    <h3 style="margin-top:22px">Email</h3>
-    <p class="piccolo-t">Il motore legge solo mittente e oggetto delle email da leggere, senza segnarle come lette. Per Gmail serve una <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">password per le app</a> (richiede la verifica in due passaggi). Le password vengono cifrate.</p>
-    <div id="ip-caselle">${caselle.map(rigaCasella).join('')}</div>
-    <div class="riga-btn" style="margin-top:10px"><button class="btn piccolo" type="button" id="ip-add-casella">Aggiungi casella</button></div>
-    <h3 style="margin-top:22px">Visite, Google e vendite (facoltativi)</h3>
-    <p class="piccolo-t">Per Analytics e Search Console aggiungi come utente (Visualizzatore) l'account del bot:</p>${copiabile(email)}
-    <div class="due"><label>ID proprietà Google Analytics 4<input id="ip-ga" value="${esc(d.analytics_property || '')}" placeholder="es. 412345678"></label>
-    <label>Proprietà Search Console<input id="ip-sc" value="${esc(d.search_console || '')}" placeholder="sc-domain:dominio.it"></label></div>
-    <label>Chiave PageSpeed (gratuita, vale per tutti i progetti; lascia vuoto se l'hai già messa)<input id="ip-ps" type="password" autocomplete="off" placeholder="AIza…"></label>
-    <p class="aiuto-campo">Serve per la velocità del sito: <a href="https://console.cloud.google.com/apis/library/pagespeedonline.googleapis.com" target="_blank" rel="noopener">Google Cloud</a> → progetto riviera-bot → Abilita “PageSpeed Insights API” → Credenziali → Crea credenziali → Chiave API.</p>
-    <label>Chiave Stripe con permessi di sola lettura${d.stripe_segreto ? ' (salvata: lascia vuoto per non cambiarla)' : ''}<input id="ip-stripe" type="password" autocomplete="off" placeholder="rk_live_…"></label>
+    <label>Server in entrata (IMAP)<input data-k="server" value="${esc(x.server || '')}" placeholder="es. mail.dominio.it"></label></div>
+    <div class="due"><label>Password<input data-k="password" type="password" autocomplete="off" placeholder="${x.segreto ? 'salvata · lascia vuoto per non cambiarla' : x.tipo === 'gmail' ? 'password per le app' : 'password della casella'}"></label>
+    <label>Link webmail<input data-k="webmail" value="${esc(x.webmail || '')}" placeholder="https://… (facoltativo)"></label></div></div>`;
+  apri(`<h2>Impostazioni progetto</h2><p class="mute" style="margin-top:-2px">${esc(d.nome)}</p>
+    <div class="tabs" role="tablist">
+      <button class="attiva" data-tab="gen">Generale</button><button data-tab="sito">Sito</button><button data-tab="mail">Email</button><button data-tab="avvisi">Avvisi</button>
+    </div>
+    <div data-pan="gen">
+      <div class="due"><label>Nome<input id="ip-nome" value="${esc(d.nome || '')}"></label><label>Fase<input id="ip-fase" value="${esc(d.fase || '')}" placeholder="es. Sviluppo, Lancio, Attivo"></label></div>
+      <div class="due"><label>Dominio<input id="ip-dom" value="${esc(d.dominio || '')}" autocapitalize="none" placeholder="dominio.it"></label><label>Indirizzo del sito<input id="ip-sito" value="${esc(d.sito || '')}" placeholder="https://…"></label></div>
+    </div>
+    <div data-pan="sito" hidden>
+      <label class="check" style="margin-top:14px"><input type="checkbox" id="ip-bot" ${d.blocco_bot ? 'checked' : ''}> Il sito blocca i controlli automatici (es. SiteGround Anti-Bot)</label>
+      <p class="aiuto-campo">Attivalo se il controllo dà errore 520 ma il sito per te funziona: lo stato vero lo verifica il tuo dispositivo quando apri il progetto.</p>
+      <label>Pagine importanti (una per riga: percorso | scritta che deve esserci)<textarea id="ip-pagine" style="min-height:70px" placeholder="/biglietti | Acquista&#10;/contatti | Scrivici">${esc((d.pagine_importanti || []).map(x => `${x.url} | ${x.testo || ''}`).join('\n'))}</textarea></label>
+      <p class="aiuto-campo">Con l'anti-bot attivo queste pagine non si possono controllare.</p>
+      <div class="due"><label>Scadenza dominio (se non si trova da sola)<input id="ip-scad" type="date" value="${esc(d.scadenza_dominio || '')}"></label><label>Selettore DKIM (facoltativo)<input id="ip-dkim" value="${esc(d.dkim_selettore || '')}" placeholder="es. default"></label></div>
+      <label>Chiave PageSpeed (vale per tutti i progetti)<input id="ip-ps" type="password" autocomplete="off" placeholder="salvata · lascia vuoto per non cambiarla"></label>
+    </div>
+    <div data-pan="mail" hidden>
+      <p class="piccolo-t" style="margin-top:14px">Il motore legge solo mittente e oggetto delle email da leggere, senza segnarle come lette. Le password vengono cifrate. Per Gmail serve una <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">password per le app</a>.</p>
+      <div id="ip-caselle">${caselle.map(rigaCasella).join('')}</div>
+      <div class="riga-btn" style="margin-top:12px"><button class="btn piccolo" type="button" id="ip-add-casella">${icona('plus')}Aggiungi casella</button></div>
+    </div>
+    <div data-pan="avvisi" hidden>
+      <div class="interruttore" style="margin-top:14px"><div><b>Sito giù / di nuovo online</b><div class="piccolo-t">Notifica appena il sito ha un problema e quando torna a posto</div></div><label class="sw"><input type="checkbox" id="ip-av-sito" ${d.avvisi_sito !== false ? 'checked' : ''}><span></span></label></div>
+      <div class="interruttore"><div><b>Nuove email</b><div class="piccolo-t">Una notifica per ogni email nuova (massimo 5 per controllo)</div></div><label class="sw"><input type="checkbox" id="ip-av-mail" ${d.avvisi_email !== false ? 'checked' : ''}><span></span></label></div>
+      <p class="piccolo-t" style="margin-top:12px">Certificato, dominio, DNS, liste nere e scadenze avvisano sempre quando c'è un problema. Il lunedì mattina arriva il riepilogo di tutti i progetti.</p>
+      <label>Canale ntfy (vuoto = quello di Riviera Xperience)<input id="ip-ntfy" value="${esc(d.ntfy || '')}"></label>
+    </div>
     <p id="ip-err" class="nota ko" hidden></p>
-    <div class="riga-btn"><button class="btn pericolo" type="button" id="ip-elimina">Elimina progetto</button><span class="spazio"></span><button class="btn fantasma" data-chiudi>Annulla</button><button class="btn primario" id="ip-salva">Salva</button></div>`);
-  collegaCopia($('#modale-corpo'));
+    <div class="riga-btn"><button class="btn pericolo piccolo" type="button" id="ip-elimina">Elimina progetto</button><span class="spazio"></span><button class="btn fantasma" data-chiudi>Annulla</button><button class="btn primario" id="ip-salva">Salva</button></div>`);
+  $$('.tabs button').forEach(b => b.onclick = () => {
+    $$('.tabs button').forEach(x => x.classList.toggle('attiva', x === b));
+    $$('[data-pan]').forEach(p => p.hidden = p.dataset.pan !== b.dataset.tab);
+  });
   const leggiCaselle = () => $$('#ip-caselle [data-c]').map(box => Object.fromEntries($$('[data-k]', box).map(i => [i.dataset.k, i.value.trim()])));
+  const sincronizza = () => leggiCaselle().forEach((v, j) => { const {password, ...resto} = v; Object.assign(caselle[j], resto, password ? {password} : {}); });
   const ridisegna = () => { $('#ip-caselle').innerHTML = caselle.map(rigaCasella).join(''); collegaRimuovi(); };
-  const collegaRimuovi = () => $$('#ip-caselle [data-rimuovi]').forEach((b, i) => b.onclick = () => { Object.assign(caselle, leggiCaselle().map((v, j) => ({...caselle[j], ...v}))); caselle.splice(i, 1); ridisegna(); });
+  const collegaRimuovi = () => $$('#ip-caselle [data-rimuovi]').forEach((b, i) => b.onclick = () => { sincronizza(); caselle.splice(i, 1); ridisegna(); });
   collegaRimuovi();
-  $('#ip-add-casella').onclick = () => { leggiCaselle().forEach((v, j) => Object.assign(caselle[j], v)); caselle.push({tipo: 'imap'}); ridisegna(); };
+  $('#ip-add-casella').onclick = () => { sincronizza(); caselle.push({tipo: 'imap'}); ridisegna(); };
   $('#ip-elimina').onclick = async () => {
     if (!await conferma(`Eliminare “${d.nome}”?`, 'Si tolgono impostazioni e storico del progetto dalla dashboard. Il sito e le email non vengono toccati.')) return;
     try {
@@ -1616,33 +1627,31 @@ function impostazioniProgetto(pr) {
   };
   $('#ip-salva').onclick = async e => {
     const err = m => { $('#ip-err').textContent = m; $('#ip-err').hidden = false; };
-    const nuove = leggiCaselle();
-    for (const c of nuove) if (c.utente && !/^\S+@\S+\.\S+$/.test(c.utente)) return err(`Indirizzo email non valido: ${c.utente}`);
+    sincronizza();
+    for (const c of caselle) if (c.utente && !/^\S+@\S+\.\S+$/.test(c.utente)) return err(`Indirizzo email non valido: ${c.utente}`);
     e.target.disabled = true;
     try {
       const SL = pr.slug.toUpperCase().replace(/-/g, '_');
       const em = [];
-      for (const [i, c] of nuove.entries()) {
+      for (const c of caselle) {
         if (!c.utente) continue;
-        const vecchia = caselle[i] || {};
-        const segretoNome = vecchia.segreto || `EMAIL_${SL}_${casuale(4).toUpperCase()}`;
+        const segretoNome = c.segreto || `EMAIL_${SL}_${casuale(4).toUpperCase()}`;
         if (c.password) await salvaSegreto(segretoNome, c.password);
-        else if (!vecchia.segreto) throw new Error(`Manca la password di ${c.utente}`);
+        else if (!c.segreto) throw new Error(`Manca la password di ${c.utente} (scheda Email)`);
         em.push({nome: c.nome || c.utente, tipo: c.tipo, utente: c.utente, server: c.server || (c.tipo === 'gmail' ? 'imap.gmail.com' : ''), porta: 993, segreto: segretoNome, webmail: c.webmail || (c.tipo === 'gmail' ? 'https://mail.google.com' : '')});
       }
       const ps = $('#ip-ps').value.trim();
       if (ps) await salvaSegreto('PAGESPEED_KEY', ps);
-      const stripe = $('#ip-stripe').value.trim();
-      if (stripe) { d.stripe_segreto = d.stripe_segreto || `STRIPE_${SL}`; await salvaSegreto(d.stripe_segreto, stripe); }
       Object.assign(d, {
-        nome: $('#ip-nome').value.trim() || d.nome,
+        nome: $('#ip-nome').value.trim() || d.nome, fase: $('#ip-fase').value.trim(),
         dominio: $('#ip-dom').value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, ''),
         sito: $('#ip-sito').value.trim(),
         pagine_importanti: $('#ip-pagine').value.split('\n').map(r => r.split('|').map(x => x.trim())).filter(r => r[0]).map(([url, testo]) => ({url, testo: testo || ''})),
         scadenza_dominio: $('#ip-scad').value || undefined, dkim_selettore: $('#ip-dkim').value.trim() || undefined,
-        ntfy: $('#ip-ntfy').value.trim() || undefined, email: em, blocco_bot: $('#ip-bot').checked || undefined,
-        analytics_property: $('#ip-ga').value.trim().replace(/^properties\//, '') || undefined, search_console: $('#ip-sc').value.trim() || undefined,
+        blocco_bot: $('#ip-bot').checked || undefined, email: em, ntfy: $('#ip-ntfy').value.trim() || undefined,
+        avvisi_sito: $('#ip-av-sito').checked ? undefined : false, avvisi_email: $('#ip-av-mail').checked ? undefined : false,
       });
+      ['search_console', 'analytics_property', 'stripe_segreto'].forEach(k => delete d[k]);
       Object.keys(d).forEach(k => d[k] === undefined && delete d[k]);
       await salvaProgetto(pr, `Dashboard: impostazioni progetto ${pr.slug}`);
       chiudi(); avviso('Salvato: controllo il progetto…'); mostra();
@@ -1711,9 +1720,8 @@ VISTE.guida = async el => {
   <p>Nella scheda <a href="#" data-vai="progetti">Progetti</a> tieni sotto controllo i tuoi progetti (Event Dimension, Ticket Dimension…). Crei il progetto con nome e dominio, poi da <b>Impostazioni</b> aggiungi quello che serve:</p>
   <ul>
     <li><b>Subito, senza password</b>: sito online (ogni 30 minuti), pagine importanti con la scritta che deve esserci, certificato HTTPS, scadenza del dominio, DNS, configurazione della posta (SPF, DMARC, MX) e liste nere anti-spam (ogni giorno), velocità (ogni giorno), link rotti (ogni settimana).</li>
-    <li><b>Email</b>: per ogni casella (webmail del dominio o Gmail) vedi le email da leggere con mittente e oggetto, e quelle senza risposta. Per Gmail serve una password per le app.</li>
-    <li><b>Visite e Google</b>: aggiungi l'account del bot come Visualizzatore in Google Analytics e in Search Console, poi incolla ID proprietà e nome proprietà.</li>
-    <li><b>Vendite</b>: chiave Stripe di sola lettura (Stripe → Sviluppatori → Chiavi API → Crea chiave con restrizioni → Charges: Read).</li>
+    <li><b>Email</b> (Impostazioni → scheda Email): per ogni casella vedi le email da leggere con mittente e oggetto, e quelle senza risposta. Server e porta li trovi nel pannello del hosting (es. SiteGround → Email → Account → Configurazione posta). Per Gmail serve una password per le app.</li>
+    <li><b>Avvisi</b> (scheda Avvisi): scegli se ricevere su ntfy le notifiche delle nuove email e del sito giù.</li>
     <li><b>Organizzazione</b>: fase, traguardi (calcolano l'avanzamento in %), cose da fare, scadenze con promemoria, link rapidi, pagine social collegate e note.</li>
   </ul>
   <p>Gli avvisi su ntfy arrivano solo quando cambia qualcosa: sito giù o di nuovo su, nuova email, certificato o dominio in scadenza, DNS cambiati, link rotti, liste nere, scadenze vicine. Il lunedì mattina arriva il riepilogo di tutti i progetti. I controlli girano dalle 8 alle 23, insieme ai giri del bot.</p>
