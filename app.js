@@ -1574,6 +1574,8 @@ function impostazioniProgetto(pr) {
     <p class="piccolo-t">Per Analytics e Search Console aggiungi come utente (Visualizzatore) l'account del bot:</p>${copiabile(email)}
     <div class="due"><label>ID proprietà Google Analytics 4<input id="ip-ga" value="${esc(d.analytics_property || '')}" placeholder="es. 412345678"></label>
     <label>Proprietà Search Console<input id="ip-sc" value="${esc(d.search_console || '')}" placeholder="sc-domain:dominio.it"></label></div>
+    <label>Chiave PageSpeed (gratuita, vale per tutti i progetti; lascia vuoto se l'hai già messa)<input id="ip-ps" type="password" autocomplete="off" placeholder="AIza…"></label>
+    <p class="aiuto-campo">Serve per la velocità del sito: <a href="https://console.cloud.google.com/apis/library/pagespeedonline.googleapis.com" target="_blank" rel="noopener">Google Cloud</a> → progetto riviera-bot → Abilita “PageSpeed Insights API” → Credenziali → Crea credenziali → Chiave API.</p>
     <label>Chiave Stripe con permessi di sola lettura${d.stripe_segreto ? ' (salvata: lascia vuoto per non cambiarla)' : ''}<input id="ip-stripe" type="password" autocomplete="off" placeholder="rk_live_…"></label>
     <p id="ip-err" class="nota ko" hidden></p>
     <div class="riga-btn"><button class="btn pericolo" type="button" id="ip-elimina">Elimina progetto</button><span class="spazio"></span><button class="btn fantasma" data-chiudi>Annulla</button><button class="btn primario" id="ip-salva">Salva</button></div>`);
@@ -1609,6 +1611,8 @@ function impostazioniProgetto(pr) {
         else if (!vecchia.segreto) throw new Error(`Manca la password di ${c.utente}`);
         em.push({nome: c.nome || c.utente, tipo: c.tipo, utente: c.utente, server: c.server || (c.tipo === 'gmail' ? 'imap.gmail.com' : ''), porta: 993, segreto: segretoNome, webmail: c.webmail || (c.tipo === 'gmail' ? 'https://mail.google.com' : '')});
       }
+      const ps = $('#ip-ps').value.trim();
+      if (ps) await salvaSegreto('PAGESPEED_KEY', ps);
       const stripe = $('#ip-stripe').value.trim();
       if (stripe) { d.stripe_segreto = d.stripe_segreto || `STRIPE_${SL}`; await salvaSegreto(d.stripe_segreto, stripe); }
       Object.assign(d, {
