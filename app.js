@@ -1492,7 +1492,7 @@ VISTE.progetto = async el => {
       `<button class="btn" id="pj-imp">Impostazioni</button><button class="btn primario" id="pj-ora">Controlla ora</button>`)}
     <div id="pj-attesa"></div>
     <div class="kpi">
-      <div class="card"><span>Sito</span><b style="color:${c.sito ? (c.sito.ok ? 'var(--ok)' : 'var(--ko)') : 'inherit'}">${c.sito ? (c.sito.ok ? 'Online' : 'Offline') : '—'}</b></div>
+      <div class="card"><span>Sito</span><b style="color:${c.sito ? (c.sito.ok ? 'var(--ok)' : 'var(--ko)') : 'inherit'}">${c.sito ? (c.sito.ok ? 'Online' : 'Offline') : '—'}</b><span id="pj-disp" class="piccolo-t" style="display:block;margin-top:6px">${d.sito || d.dominio ? 'Controllo dal tuo dispositivo…' : ''}</span></div>
       <div class="card"><span>Email da leggere</span><b>${c.email?.non_lette ?? '—'}</b></div>
       <div class="card"><span>${c.vendite ? 'Vendite oggi' : 'Visitatori 7 giorni'}</span><b>${c.vendite ? euro(c.vendite.oggi) : c.visite?.settimana?.utenti ?? '—'}</b></div>
       <div class="card"><span>Avanzamento</span><b>${av ?? '—'}${av != null ? '%' : ''}</b></div>
@@ -1523,6 +1523,7 @@ VISTE.progetto = async el => {
       </div>
     </div>`;
   $('#pj-indietro').onclick = e => { e.preventDefault(); vai('progetti'); };
+  if (d.sito || d.dominio) provaDalDispositivo(d.sito || `https://${d.dominio}`).then(r => { const x = $('#pj-disp'); if (x) x.innerHTML = r; });
   $('#pj-imp').onclick = () => impostazioniProgetto(pr);
   $('#pj-ora').onclick = e => controllaProgetto(pr, e.target);
   $('#pj-fase-ok').onclick = async () => { d.fase = $('#pj-fase').value.trim(); try { await salvaProgetto(pr, `Progetto ${pr.slug}: fase`); avviso('Salvato'); } catch (x) { avviso(x.message, true); } };
@@ -1533,6 +1534,22 @@ VISTE.progetto = async el => {
   });
   collegaElenchi(el, pr);
 };
+
+/* Prova il sito dal dispositivo di chi guarda (non bloccato dagli anti-bot): richiesta "no-cors" + icona del sito. */
+async function provaDalDispositivo(url) {
+  const base = url.replace(/\/+$/, ''), t0 = performance.now();
+  const conTimeout = (p, ms) => Promise.race([p, new Promise((_, ko) => setTimeout(() => ko(new Error('timeout')), ms))]);
+  let raggiungibile = false, icona = false;
+  try { await conTimeout(fetch(base + '/?verifica=' + Date.now(), {mode: 'no-cors', cache: 'no-store'}), 12000); raggiungibile = true; } catch {}
+  const ms = Math.round(performance.now() - t0);
+  try {
+    await conTimeout(new Promise((ok, ko) => { const i = new Image(); i.onload = ok; i.onerror = ko; i.src = base + '/favicon.ico?v=' + Date.now(); }), 10000);
+    icona = true;
+  } catch {}
+  if (raggiungibile && icona) return `<span style="color:var(--ok)">✓ Online dal tuo dispositivo</span> · ${ms} ms`;
+  if (raggiungibile) return `<span style="color:var(--warn)">Raggiungibile dal tuo dispositivo</span> · ${ms} ms`;
+  return '<span style="color:var(--ko)">✕ Non raggiungibile dal tuo dispositivo</span>';
+}
 
 async function controllaProgetto(pr, b) {
   b.disabled = true; const box = $('#pj-attesa');
@@ -1563,6 +1580,8 @@ function impostazioniProgetto(pr) {
     <h3 style="margin-top:18px">Sito</h3>
     <div class="due"><label>Nome<input id="ip-nome" value="${esc(d.nome || '')}"></label><label>Dominio<input id="ip-dom" value="${esc(d.dominio || '')}" autocapitalize="none"></label></div>
     <label>Indirizzo del sito<input id="ip-sito" value="${esc(d.sito || '')}" placeholder="https://…"></label>
+    <label class="check" style="margin-top:14px"><input type="checkbox" id="ip-bot" ${d.blocco_bot ? 'checked' : ''}> Il sito blocca i controlli automatici (es. SiteGround Anti-Bot)</label>
+    <p class="aiuto-campo">Attivalo se il controllo del sito dà errore 520 ma il sito per te funziona. Lo stato del sito lo verifica allora il tuo dispositivo quando apri il progetto.</p>
     <label>Pagine importanti da controllare (una per riga: percorso | scritta che deve esserci)<textarea id="ip-pagine" style="min-height:70px" placeholder="/biglietti | Acquista&#10;/contatti | Scrivici">${esc((d.pagine_importanti || []).map(x => `${x.url} | ${x.testo || ''}`).join('\n'))}</textarea></label>
     <div class="due"><label>Scadenza dominio (se non si trova da sola)<input id="ip-scad" type="date" value="${esc(d.scadenza_dominio || '')}"></label><label>Selettore DKIM (facoltativo)<input id="ip-dkim" value="${esc(d.dkim_selettore || '')}" placeholder="es. default, google"></label></div>
     <label>Canale ntfy per gli avvisi (vuoto = quello di Riviera Xperience)<input id="ip-ntfy" value="${esc(d.ntfy || '')}"></label>
@@ -1621,7 +1640,7 @@ function impostazioniProgetto(pr) {
         sito: $('#ip-sito').value.trim(),
         pagine_importanti: $('#ip-pagine').value.split('\n').map(r => r.split('|').map(x => x.trim())).filter(r => r[0]).map(([url, testo]) => ({url, testo: testo || ''})),
         scadenza_dominio: $('#ip-scad').value || undefined, dkim_selettore: $('#ip-dkim').value.trim() || undefined,
-        ntfy: $('#ip-ntfy').value.trim() || undefined, email: em,
+        ntfy: $('#ip-ntfy').value.trim() || undefined, email: em, blocco_bot: $('#ip-bot').checked || undefined,
         analytics_property: $('#ip-ga').value.trim().replace(/^properties\//, '') || undefined, search_console: $('#ip-sc').value.trim() || undefined,
       });
       Object.keys(d).forEach(k => d[k] === undefined && delete d[k]);
