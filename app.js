@@ -1537,6 +1537,19 @@ VISTE.progetto = async el => {
   collegaElenchi(el, pr);
 };
 
+/* Un valore può essere un numero o un oggetto tipo {oggi: 2, "7_giorni": 9}: il primo diventa il numero grande, gli altri la riga sotto. */
+function valoreNumero(v) {
+  if (v == null) return ['—', ''];
+  if (typeof v !== 'object') return [String(v), ''];
+  const nomi = {oggi: 'oggi', today: 'oggi', '7_giorni': '7 giorni', '7giorni': '7 giorni', settimana: '7 giorni', ultimi_7_giorni: '7 giorni', week: '7 giorni', mese: '30 giorni', '30_giorni': '30 giorni', totale: 'totale', total: 'totale'};
+  const voci = Object.entries(v).filter(([, x]) => x != null && typeof x !== 'object');
+  if (!voci.length) return ['—', ''];
+  const i = Math.max(0, voci.findIndex(([k]) => /oggi|today/i.test(k)));
+  const [, primo] = voci[i];
+  const resto = voci.filter((_, j) => j !== i).map(([k, x]) => `${nomi[k] || k.replace(/_/g, ' ')}: ${x}`).join(' · ');
+  return [String(primo), (voci.length > 1 ? `${nomi[voci[i][0]] || voci[i][0]} · ` : '') + resto];
+}
+
 /* Pannello dati del sito: lo legge il browser (il dispositivo dell'utente) dalla pagina /api/dashboard/stato del sito. */
 async function pannelloSito(d, box) {
   const tempo = s => { const t = new Date(s); return isNaN(t) ? '' : t.toLocaleString('it-IT', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}); };
@@ -1556,7 +1569,7 @@ async function pannelloSito(d, box) {
   const pill = (ok, testo) => `<span class="chip ${ok === false ? 'ko' : ''}">${ok === false ? '✕' : '✓'} ${testo}</span>`;
   const spazio = sal.spazio_libero_gb != null ? `${sal.spazio_libero_gb} GB liberi${sal.spazio_totale_gb ? ` su ${sal.spazio_totale_gb}` : ''}` : null;
   box.innerHTML = `<div class="card-testa"><h3>Dati del sito</h3><span class="piccolo-t">${esc([app.laravel && 'Laravel ' + app.laravel, app.php && 'PHP ' + app.php].filter(Boolean).join(' · '))}</span></div>
-    ${(j.numeri || []).length ? `<div class="numeri-sito">${j.numeri.map(n => `<div><span>${esc(n.etichetta || n.chiave)}</span><b>${esc(String(n.valore ?? '—'))}</b></div>`).join('')}</div>` : ''}
+    ${(j.numeri || []).length ? `<div class="numeri-sito">${j.numeri.map(n => { const [grande, piccolo] = valoreNumero(n.valore); return `<div><span>${esc(n.etichetta || n.chiave)}</span><b>${esc(grande)}</b>${piccolo ? `<small>${esc(piccolo)}</small>` : ''}</div>`; }).join('')}</div>` : ''}
     <div class="chips" style="margin:14px 0 4px">
       ${sal.database != null ? pill(sal.database, 'Database') : ''}${sal.cache != null ? pill(sal.cache, 'Cache') : ''}
       ${sal.coda ? pill(!sal.coda.fallite, `Coda: ${sal.coda.in_attesa ?? 0} in attesa${sal.coda.fallite ? `, ${sal.coda.fallite} fallite` : ''}`) : ''}
