@@ -1504,6 +1504,7 @@ VISTE.progetto = async el => {
     </div>
     <div class="griglia2">
       <div class="colonna">
+        ${d.pannello_url && d.pannello_chiave ? '<div class="card" id="pj-pannello"><h3>Dati del sito</h3><p class="piccolo-t"><span class="gira"></span> Leggo i dati dal sito…</p></div>' : ''}
         <div class="card"><div class="card-testa"><h3>Stato del sito</h3>${st.uptime_30 != null ? `<span class="piccolo-t">online ${st.uptime_30}% (30 giorni)</span>` : ''}</div>${grafUptime(st)}${righeControlli(c, GRUPPO_SITO)}</div>
         ${em.length ? em.map(x => `<div class="card">
           <div class="card-testa"><h3>📧 ${esc(x.nome)} <span class="piccolo-t" style="font-weight:400">${esc(x.utente || '')}</span></h3>${x.webmail ? `<a class="btn piccolo" href="${esc(x.webmail)}" target="_blank" rel="noopener">Apri webmail</a>` : ''}</div>
@@ -1527,6 +1528,7 @@ VISTE.progetto = async el => {
   if (d.sito || d.dominio) provaDalDispositivo(d.sito || `https://${d.dominio}`).then(r => { const x = $('#pj-disp'); if (x) x.innerHTML = r; });
   $('#pj-imp').onclick = () => impostazioniProgetto(pr);
   $('#pj-ora').onclick = e => controllaProgetto(pr, e.currentTarget);
+  if (d.pannello_url && d.pannello_chiave) pannelloSito(d, $('#pj-pannello'));
   $('#pj-note-ok').onclick = async () => { d.note = $('#pj-note').value; try { await salvaProgetto(pr, `Progetto ${pr.slug}: note`); avviso('Note salvate'); } catch (x) { avviso(x.message, true); } };
   $$('[data-pg]', el).forEach(i => i.onchange = async () => {
     d.pagine_social = $$('[data-pg]', el).filter(x => x.checked).map(x => x.dataset.pg);
@@ -1534,6 +1536,38 @@ VISTE.progetto = async el => {
   });
   collegaElenchi(el, pr);
 };
+
+/* Pannello dati del sito: lo legge il browser (il dispositivo dell'utente) dalla pagina /api/dashboard/stato del sito. */
+async function pannelloSito(d, box) {
+  const tempo = s => { const t = new Date(s); return isNaN(t) ? '' : t.toLocaleString('it-IT', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}); };
+  const fa = s => { const ore = (Date.now() - new Date(s)) / 36e5; return isNaN(ore) ? '' : ore < 1 ? 'meno di un\'ora fa' : ore < 48 ? `${Math.round(ore)} ore fa` : `${Math.round(ore / 24)} giorni fa`; };
+  let j;
+  try {
+    const r = await fetch(d.pannello_url, {headers: {Authorization: `Bearer ${d.pannello_chiave}`, Accept: 'application/json'}, cache: 'no-store'});
+    if (r.status === 401 || r.status === 403) throw new Error('chiave non accettata dal sito: controlla la chiave nelle impostazioni del progetto (scheda Sito)');
+    if (r.status === 404) throw new Error('pagina di dati non trovata: controlla l\'indirizzo nelle impostazioni del progetto');
+    if (!r.ok) throw new Error(`il sito ha risposto con errore ${r.status}`);
+    j = await r.json();
+  } catch (e) {
+    box.innerHTML = `<h3>Dati del sito</h3><p class="nota ko">${esc(e.name === 'TypeError' ? 'Il sito non risponde o non permette la lettura dalla dashboard (CORS). Controlla che la pagina di dati sia pubblicata.' : e.message)}</p>`;
+    return;
+  }
+  const sal = j.salute || {}, err = j.errori || {}, app = j.app || {};
+  const pill = (ok, testo) => `<span class="chip ${ok === false ? 'ko' : ''}">${ok === false ? '✕' : '✓'} ${testo}</span>`;
+  const spazio = sal.spazio_libero_gb != null ? `${sal.spazio_libero_gb} GB liberi${sal.spazio_totale_gb ? ` su ${sal.spazio_totale_gb}` : ''}` : null;
+  box.innerHTML = `<div class="card-testa"><h3>Dati del sito</h3><span class="piccolo-t">${esc([app.laravel && 'Laravel ' + app.laravel, app.php && 'PHP ' + app.php].filter(Boolean).join(' · '))}</span></div>
+    ${(j.numeri || []).length ? `<div class="numeri-sito">${j.numeri.map(n => `<div><span>${esc(n.etichetta || n.chiave)}</span><b>${esc(String(n.valore ?? '—'))}</b></div>`).join('')}</div>` : ''}
+    <div class="chips" style="margin:14px 0 4px">
+      ${sal.database != null ? pill(sal.database, 'Database') : ''}${sal.cache != null ? pill(sal.cache, 'Cache') : ''}
+      ${sal.coda ? pill(!sal.coda.fallite, `Coda: ${sal.coda.in_attesa ?? 0} in attesa${sal.coda.fallite ? `, ${sal.coda.fallite} fallite` : ''}`) : ''}
+      ${spazio ? pill(sal.spazio_totale_gb ? sal.spazio_libero_gb / sal.spazio_totale_gb > 0.1 : true, spazio) : ''}
+      ${pill(!(err.ultime_24h > 0), `${err.ultime_24h || 0} errori nelle ultime 24 ore`)}
+      ${j.backup ? pill(j.backup.ultimo ? (Date.now() - new Date(j.backup.ultimo)) / 36e5 < 36 : false, j.backup.ultimo ? `Backup ${fa(j.backup.ultimo)}` : 'Nessun backup trovato') : ''}
+    </div>
+    ${(err.ultimi || []).length ? `<p class="piccolo-t" style="margin:14px 0 4px">Ultimi errori</p>${err.ultimi.map(e => `<div class="mail2"><b>${esc(e.livello || 'errore')}</b><span title="${esc(e.messaggio)}">${esc(e.messaggio)}</span><time>${esc(tempo(e.quando))}</time></div>`).join('')}` : ''}
+    ${(j.ultime_attivita || []).length ? `<p class="piccolo-t" style="margin:14px 0 4px">Ultime attività</p>${j.ultime_attivita.slice(0, 8).map(a => `<div class="mail2" style="grid-template-columns:minmax(0,1fr) auto"><span style="color:var(--ink)">${esc(a.testo)}</span><time>${esc(tempo(a.quando))}</time></div>`).join('')}` : ''}
+    <p class="piccolo-t" style="margin-top:12px">${app.ultima_modifica ? `Ultimo aggiornamento del sito: ${esc(tempo(app.ultima_modifica))} · ` : ''}letto adesso dal tuo dispositivo</p>`;
+}
 
 /* Prova il sito dal dispositivo di chi guarda (non bloccato dagli anti-bot): richiesta "no-cors" + icona del sito. */
 async function provaDalDispositivo(url) {
@@ -1590,6 +1624,10 @@ function impostazioniProgetto(pr) {
       <label>Pagine importanti (una per riga: percorso | scritta che deve esserci)<textarea id="ip-pagine" style="min-height:70px" placeholder="/biglietti | Acquista&#10;/contatti | Scrivici">${esc((d.pagine_importanti || []).map(x => `${x.url} | ${x.testo || ''}`).join('\n'))}</textarea></label>
       <p class="aiuto-campo">Con l'anti-bot attivo queste pagine non si possono controllare.</p>
       <div class="due"><label>Scadenza dominio (se non si trova da sola)<input id="ip-scad" type="date" value="${esc(d.scadenza_dominio || '')}"></label><label>Selettore DKIM (facoltativo)<input id="ip-dkim" value="${esc(d.dkim_selettore || '')}" placeholder="es. default"></label></div>
+      <h3 style="margin-top:22px">Pannello dati del sito</h3>
+      <p class="piccolo-t">Se il sito ha la pagina di dati per la dashboard (es. Laravel /api/dashboard/stato), inserisci indirizzo e chiave: i dati li legge il tuo dispositivo, quindi l'anti-bot non dà problemi.</p>
+      <label>Indirizzo della pagina di dati<input id="ip-pan-url" value="${esc(d.pannello_url || '')}" placeholder="${esc((d.sito || 'https://' + (d.dominio || 'dominio.it')).replace(/\/+$/, ''))}/api/dashboard/stato"></label>
+      <label>Chiave<input id="ip-pan-key" type="password" autocomplete="off" placeholder="${d.pannello_chiave ? 'salvata · lascia vuoto per non cambiarla' : 'DASHBOARD_TOKEN del sito'}"></label>
       <label>Chiave PageSpeed (vale per tutti i progetti)<input id="ip-ps" type="password" autocomplete="off" placeholder="salvata · lascia vuoto per non cambiarla"></label>
     </div>
     <div data-pan="mail" hidden>
@@ -1649,6 +1687,8 @@ function impostazioniProgetto(pr) {
         pagine_importanti: $('#ip-pagine').value.split('\n').map(r => r.split('|').map(x => x.trim())).filter(r => r[0]).map(([url, testo]) => ({url, testo: testo || ''})),
         scadenza_dominio: $('#ip-scad').value || undefined, dkim_selettore: $('#ip-dkim').value.trim() || undefined,
         blocco_bot: $('#ip-bot').checked || undefined, email: em, ntfy: $('#ip-ntfy').value.trim() || undefined,
+        pannello_url: $('#ip-pan-url').value.trim() || ($('#ip-pan-key').value.trim() ? `${(($('#ip-sito').value.trim()) || 'https://' + d.dominio).replace(/\/+$/, '')}/api/dashboard/stato` : d.pannello_url),
+        pannello_chiave: $('#ip-pan-key').value.trim() || d.pannello_chiave,
         avvisi_sito: $('#ip-av-sito').checked ? undefined : false, avvisi_email: $('#ip-av-mail').checked ? undefined : false,
       });
       ['search_console', 'analytics_property', 'stripe_segreto'].forEach(k => delete d[k]);
