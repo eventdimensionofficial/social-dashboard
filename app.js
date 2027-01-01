@@ -642,6 +642,7 @@ VISTE.grafiche = async el => {
 
 // ------------------------------------------------------------------ chiave Meta (controllo dal browser)
 const PERMESSI = ['instagram_basic', 'instagram_content_publish', 'pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'business_management'];
+const PERMESSI_EXTRA = ['instagram_manage_insights', 'ads_read'];  // servono solo per leggere i follower dei progetti
 /* Interroga direttamente Meta con la chiave incollata: quali Pagine e Instagram vede e con quali permessi.
    Ritorna {pagine:[{id,nome,ig,igId}], mancanti:[...]} oppure {nonVerificabile:true} se il browser non raggiunge Meta. */
 async function controllaChiaveMeta(token) {
@@ -662,8 +663,9 @@ async function controllaChiaveMeta(token) {
     const p = await g('me/permissions');
     const dati = new Set((p.data || []).filter(x => x.status === 'granted').map(x => x.permission));
     mancanti = PERMESSI.filter(x => !dati.has(x));
+    var extra = PERMESSI_EXTRA.filter(x => !dati.has(x));
   } catch {}
-  return {pagine: (acc.data || []).map(p => ({id: p.id, nome: p.name, ig: p.instagram_business_account?.username || '', igId: p.instagram_business_account?.id || ''})), mancanti};
+  return {extra, pagine: (acc.data || []).map(p => ({id: p.id, nome: p.name, ig: p.instagram_business_account?.username || '', igId: p.instagram_business_account?.id || ''})), mancanti};
 }
 const giaGestita = pageId => S.pagine.find(p => p.slug !== S.slug && (String(p.dati.page_id || '') === String(pageId)));
 function sceltaPagine(pagine, scelta, nome = 'pg') {
@@ -679,6 +681,7 @@ function esitoChiave(r) {
   if (!r.pagine.length) h += '<p class="nota ko">La chiave è valida ma non vede nessuna Pagina. In Business Suite → Utenti di sistema → Assegna risorse, dai all\'utente di sistema la Pagina e l\'Instagram con controllo completo, poi genera una nuova chiave.</p>';
   else if (!r.pagine.some(p => p.ig)) h += '<p class="nota ko">Nessuna delle Pagine viste ha un Instagram collegato. Collega l\'Instagram alla Pagina (Pagina → Impostazioni → Account collegati) e riprova.</p>';
   if (r.mancanti?.length) h += `<p class="nota ko">Mancano dei permessi: ${r.mancanti.map(x => `<code>${x}</code>`).join(' ')}. Rigenera la chiave spuntandoli tutti.</p>`;
+  if (r.extra?.length && !r.mancanti?.length) h += `<p class="nota warn">Facoltativi: ${r.extra.map(x => `<code>${x}</code>`).join(' ')} servono solo per leggere i follower dei profili nei Progetti.</p>`;
   return h;
 }
 
@@ -1836,7 +1839,7 @@ VISTE.guida = async el => {
     <li><b>Chiave Meta.</b> Apri <a href="https://business.facebook.com/settings/system-users" target="_blank" rel="noopener">Business Suite → Utenti di sistema</a> e scegli l'utente esistente (<b>rivierabot</b>), non serve crearne un altro.
       <ul>
         <li><b>Assegna risorse</b> → la nuova <b>Pagina</b> e il nuovo <b>Instagram</b>, con <b>controllo completo</b>.</li>
-        <li><b>Genera nuovo token</b> → app <b>Riviera Xperience Publisher</b> → scadenza <b>Mai</b> → spunta <code>instagram_basic</code> <code>instagram_content_publish</code> <code>pages_show_list</code> <code>pages_read_engagement</code> <code>pages_manage_posts</code> <code>business_management</code> → copia la chiave.</li>
+        <li><b>Genera nuovo token</b> → app <b>Riviera Xperience Publisher</b> → scadenza <b>Mai</b> → spunta <code>instagram_basic</code> <code>instagram_content_publish</code> <code>pages_show_list</code> <code>pages_read_engagement</code> <code>pages_manage_posts</code> <code>business_management</code> <code>instagram_manage_insights</code> <code>ads_read</code> → copia la chiave.</li>
         <li>Generare una chiave nuova non disattiva quella di Riviera Xperience: continua a funzionare.</li>
       </ul></li>
     <li><b>Cartella Drive.</b> Crea una cartella con le grafiche della pagina (puoi usare sottocartelle, es. Post, Storie, Reel). Condividi → aggiungi <span class="codice">${esc(email)}</span> come <b>Visualizzatore</b> → togli “Invia notifica” → Condividi. Copia il link della cartella.</li>
