@@ -893,8 +893,26 @@ function cardTikTok(segreti) {
       <option value="diretta" ${modalita === 'diretta' ? 'selected' : ''}>Diretta: pubblica da solo (dopo l'approvazione di TikTok)</option></select></label>
     <p class="aiuto-campo">Finché TikTok non approva la tua app, usa Bozza: all'orario scelto il video arriva tra le bozze di TikTok e ti arriva la notifica con il testo da incollare.</p>
     <div class="riga-btn"><button class="btn ${t?.collegato ? '' : 'primario'}" type="button" id="tt-collega">${t?.collegato ? 'Ricollega profilo' : 'Collega profilo TikTok'}</button>
+      ${t?.collegato || t?.errore ? '<button class="btn pericolo piccolo" type="button" id="tt-scollega">Scollega TikTok</button>' : ''}
       <button class="btn fantasma piccolo" type="button" id="tt-app-cambia">Cambia app</button></div>
   </div>`;
+}
+async function scollegaTikTok() {
+  if (!await conferma('Scollegare TikTok da questa pagina?', 'Il bot smette di mandare video a quel profilo TikTok e dal calendario viene tolta la spunta TikTok. Il profilo TikTok non viene toccato.')) return;
+  try {
+    for (const f of ['tiktok.token', 'tiktok.json']) {
+      const r = await leggiFile(`account/${S.slug}/${f}`).catch(() => ({sha: null}));
+      if (r.sha) await gh(`/contents/account/${S.slug}/${f}`, {method: 'DELETE', body: JSON.stringify({message: `Dashboard: scollega TikTok da ${S.slug}`, sha: r.sha, branch: 'main'})});
+    }
+    const pp = percorsi(S.pagine.find(x => x.slug === S.slug)), cal = await leggiFile(pp.calendario);
+    if (cal.testo && /tiktok/.test(cal.testo)) {
+      const d = jsyaml.load(cal.testo) || {}; let n = 0;
+      (d.contenuti || []).forEach(v => { if ((v.piattaforme || []).includes('tiktok')) { v.piattaforme = v.piattaforme.filter(x => x !== 'tiktok'); n++; } });
+      if (n) await scriviFile(pp.calendario, jsyaml.dump(d, {lineWidth: -1}), cal.sha, `Dashboard: tolto TikTok da ${n} contenuti`);
+    }
+    if (S.acc.tiktok_modalita) { const {tiktok_modalita, ...resto} = S.acc; await salvaAccount(resto, `Dashboard: scollega TikTok da ${S.slug}`); }
+    S.tiktok = null; avviso('TikTok scollegato'); ricarica();
+  } catch (x) { avviso('Non riuscito: ' + x.message, true); }
 }
 function collegaTikTok(el) {
   $$('[data-vai]', el).forEach(a => a.onclick = e => { e.preventDefault(); vai(a.dataset.vai); });
@@ -919,6 +937,7 @@ function collegaTikTok(el) {
     try { await salvaAccount({...S.acc, tiktok_modalita: e.target.value}, `Dashboard: TikTok ${e.target.value} per ${S.slug}`); avviso('Modalità TikTok salvata'); }
     catch (x) { avviso('Non riuscito: ' + x.message, true); }
   });
+  $('#tt-scollega')?.addEventListener('click', scollegaTikTok);
   $('#tt-collega')?.addEventListener('click', () => {
     const stato = `${casuale(12)}.${S.slug}`;
     try { sessionStorage.setItem('sm-tt-stato', stato); } catch {}
