@@ -1404,6 +1404,7 @@ VISTE.progetti = async el => {
       <div class="chips">
         ${c.sito ? `<span class="chip ${c.sito.ok ? '' : 'ko'}">${c.sito.ok ? 'Online' : 'Offline'}${st.uptime_30 != null ? ' · ' + st.uptime_30 + '%' : ''}</span>` : ''}
         ${c.email?.non_lette != null ? `<span class="chip">📧 ${c.email.non_lette} da leggere</span>` : ''}
+        ${(c.social?.account || []).filter(a => a.follower != null).map(a => `<span class="chip">👥 ${fmtNum(a.follower)}${a.variazione_7 ? ` (${a.variazione_7 > 0 ? '+' : ''}${fmtNum(a.variazione_7)})` : ''}</span>`).join('')}
         ${prossima ? `<span class="chip ${prossima.giorni <= 7 ? 'ko' : ''}">⏰ ${esc(prossima.nome)} ${prossima.giorni}g</span>` : ''}
         ${(pr.dati.cose_da_fare || []).filter(x => !x.fatto).length ? `<span class="chip">☑︎ ${(pr.dati.cose_da_fare || []).filter(x => !x.fatto).length} da fare</span>` : ''}
       </div></button>`;
@@ -1516,6 +1517,7 @@ VISTE.progetto = async el => {
             <div class="mails">${(x.ultime || []).map(m => `<div class="mail2"><b>${esc((m.da || '').replace(/<.*>/, '').replace(/"/g, '').trim() || m.da)}</b><span>${esc(m.oggetto)}</span><time>${esc(dataMail(m.data))}</time></div>`).join('') || '<p class="piccolo-t">Nessuna email da leggere 🎉</p>'}</div>`
           : `<p class="nota ko">${esc(x.dettaglio)}</p>`}</div>`).join('')
         : `<div class="card"><h3>Email</h3><p class="piccolo-t">Nessuna casella collegata. Aggiungila da Impostazioni → Email.</p></div>`}
+        ${cardSocial(pr)}
         <div class="card"><h3>Posta del dominio</h3>${righeControlli(c, GRUPPO_POSTA)}</div>
         ${c.link?.rotti?.length ? `<div class="card"><h3>Link rotti</h3>${c.link.rotti.map(l => `<div class="mail"><span style="overflow-wrap:anywhere">${esc(l.link)}</span><b>${l.codice || 'errore'}</b></div>`).join('')}</div>` : ''}
       </div>
@@ -1524,7 +1526,6 @@ VISTE.progetto = async el => {
         ${elencoModificabile(pr, 'cose_da_fare', 'Cose da fare', {segnaposto: 'Cosa c\'è da fare'})}
         ${elencoModificabile(pr, 'scadenze', 'Scadenze', {data: true})}
         ${elencoModificabile(pr, 'link', 'Link rapidi', {url: true})}
-        <div class="card"><h3>Pagine social</h3><div class="chips" style="margin:0">${S.pagine.map(p => `<label class="chip sel-chip"><input type="checkbox" data-pg="${esc(p.slug)}" ${(d.pagine_social || []).includes(p.slug) ? 'checked' : ''}> ${esc(p.dati.nome || p.slug)}</label>`).join('') || '<span class="piccolo-t">Nessuna pagina</span>'}</div></div>
         <div class="card"><h3>Note</h3><textarea id="pj-note" placeholder="Appunti sul progetto">${esc(d.note || '')}</textarea><div class="riga-btn" style="margin-top:10px"><button class="btn piccolo" id="pj-note-ok">Salva note</button></div></div>
       </div>
     </div>`;
@@ -1537,8 +1538,9 @@ VISTE.progetto = async el => {
   $('#pj-note-ok').onclick = async () => { d.note = $('#pj-note').value; try { await salvaProgetto(pr, `Progetto ${pr.slug}: note`); avviso('Note salvate'); } catch (x) { avviso(x.message, true); } };
   $$('[data-pg]', el).forEach(i => i.onchange = async () => {
     d.pagine_social = $$('[data-pg]', el).filter(x => x.checked).map(x => x.dataset.pg);
-    try { await salvaProgetto(pr, `Progetto ${pr.slug}: pagine social`); } catch (x) { avviso(x.message, true); }
+    try { await salvaProgetto(pr, `Progetto ${pr.slug}: pagine social`); prossimiSocial(pr, $('#pj-prossimi')); } catch (x) { avviso(x.message, true); }
   });
+  prossimiSocial(pr, $('#pj-prossimi'));
   collegaElenchi(el, pr);
 };
 
@@ -1621,6 +1623,87 @@ async function controllaProgetto(pr, b) {
   box.innerHTML = '<p class="nota warn">Il motore è occupato: il risultato arriverà a breve, ricarica tra qualche minuto.</p>'; b.disabled = false;
 }
 
+const RETI = {instagram: 'Instagram', facebook: 'Facebook', tiktok: 'TikTok', altro: 'Altro'};
+const socialRighe = v => v.length ? v.map((x, i) => `<div class="due social-riga" data-s="${i}">
+  <label>Social<select data-k="rete">${Object.entries(RETI).map(([k, t]) => `<option value="${k}" ${(x.rete || 'instagram') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+  <label>Nome utente<input data-k="utente" value="${esc(x.utente || '')}" autocapitalize="none" placeholder="es. eventdimension_experience"></label>
+  <label>Link (facoltativo)<input data-k="link" value="${esc(x.link || '')}" autocapitalize="none" placeholder="https://…"></label>
+  <button class="btn piccolo fantasma" type="button" data-rimuovi-s>Rimuovi</button></div>`).join('') : '<p class="piccolo-t">Nessun profilo. Premi “Aggiungi profilo”.</p>';
+function linkProfilo(x) {
+  if (x.link) return x.link;
+  const u = (x.utente || '').replace(/^@/, '');
+  return !u ? '' : x.rete === 'tiktok' ? `https://www.tiktok.com/@${u}` : x.rete === 'facebook' ? `https://www.facebook.com/${u}` : x.rete === 'instagram' ? `https://www.instagram.com/${u}/` : '';
+}
+function leggiCsv(t) {
+  const righe = []; let r = [], c = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) { if (ch === '"') { if (t[i + 1] === '"') { c += '"'; i++; } else q = false; } else c += ch; }
+    else if (ch === '"') q = true; else if (ch === ',') { r.push(c); c = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && t[i + 1] === '\n') i++; r.push(c); righe.push(r); r = []; c = ''; }
+    else c += ch;
+  }
+  if (c || r.length) { r.push(c); righe.push(r); }
+  const [testa, ...resto] = righe; if (!testa) return [];
+  return resto.filter(x => x.length > 1).map(x => Object.fromEntries(testa.map((k, i) => [k.trim(), x[i] ?? ''])));
+}
+const fmtNum = n => n == null ? '—' : Number(n).toLocaleString('it-IT');
+function sparkFollower(storico) {
+  const g = Object.keys(storico || {}).sort(), v = g.map(k => storico[k]).filter(x => x != null);
+  if (v.length < 2) return '';
+  const W = 120, H = 34, mn = Math.min(...v), mx = Math.max(...v), r = Math.max(1, mx - mn);
+  const pts = v.map((x, i) => `${(i / (v.length - 1) * W).toFixed(1)},${(H - 3 - (x - mn) / r * (H - 6)).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="andamento follower: da ${fmtNum(v[0])} a ${fmtNum(v[v.length - 1])}"><polyline points="${pts}"/></svg>`;
+}
+async function prossimiSocial(pr, box) {
+  const d = pr.dati, ora = adessoStr(), voci = [];
+  const errori = [];
+  if (d.calendario_social?.repo) {
+    try {
+      const testo = await gh(`/contents/${d.calendario_social.file || 'calendar.csv'}?ref=main`, {repo: d.calendario_social.repo, accept: 'application/vnd.github.raw', raw: true});
+      leggiCsv(testo).forEach(r => {
+        const quando = (r.datetime || r.quando || '').trim(), stato = (r.status || r.stato || '').trim().toLowerCase();
+        const tipo = (r.type || r.tipo || '').trim().toLowerCase();
+        voci.push({quando, tipo: tipo === 'story' ? 'storia' : tipo === 'reminder' ? 'promemoria' : tipo, stato, fonte: d.calendario_social.repo.split('/').pop(), testo: (r.caption || '').split('\n')[0].slice(0, 80)});
+      });
+    } catch (e) { errori.push(e.status === 404 ? `Non riesco a leggere ${d.calendario_social.repo}: controlla il nome o dai alla chiave GitHub l'accesso a quel repository.` : `Calendario: ${e.message}`); }
+  }
+  for (const slug of d.pagine_social || []) {
+    const p = S.pagine.find(x => x.slug === slug); if (!p) continue;
+    try {
+      const cal = await leggiFile(percorsi(p).calendario);
+      ((jsyaml.load(cal.testo || '') || {}).contenuti || []).forEach(v => voci.push({quando: String(v.quando), tipo: v.tipo, stato: '', fonte: p.dati.nome || slug, testo: v.etichetta || ''}));
+    } catch {}
+  }
+  if (!voci.length && !errori.length) { box.innerHTML = '<p class="piccolo-t">Collega un calendario (Impostazioni → Social) o una pagina della dashboard per vedere i prossimi contenuti.</p>'; return; }
+  const futuri = voci.filter(v => v.quando >= ora && !['skipped', 'error'].includes(v.stato)).sort((a, b) => a.quando.localeCompare(b.quando));
+  const oggiV = voci.filter(v => v.quando.startsWith(oggi()) && v.quando <= ora);
+  const usciti = oggiV.filter(v => ['published', 'queued', 'sent'].includes(v.stato)).length;
+  const sbagliati = voci.filter(v => v.quando >= isoMenoGiorni(3) && v.quando <= ora && ['error', 'skipped'].includes(v.stato)).length;
+  const settimana = futuri.filter(v => v.quando <= isoMenoGiorni(-7)).length;
+  box.innerHTML = `${errori.map(m => `<p class="nota ko">${esc(m)}</p>`).join('')}
+    <div class="chips" style="margin:0 0 10px"><span class="chip">📅 ${settimana} nei prossimi 7 giorni</span>${d.calendario_social?.repo && oggiV.length ? `<span class="chip">oggi ${usciti}/${oggiV.length} usciti</span>` : ''}${sbagliati ? `<span class="chip ko">${sbagliati} non usciti (3 giorni)</span>` : ''}</div>
+    ${futuri.slice(0, 6).map(v => `<div class="mail2"><b style="color:${({post: '#4f7cff', carousel: '#8b5cf6', carosello: '#8b5cf6', reel: '#e5488a', storia: '#f07b2e', promemoria: '#14a39a'})[v.tipo] || 'var(--ink)'}">${esc(v.tipo || 'post')}</b><span title="${esc(v.testo)}">${esc(v.fonte)}${v.testo ? ' · ' + esc(v.testo) : ''}</span><time>${esc(new Date(v.quando.replace(' ', 'T')).toLocaleString('it-IT', {weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'}))}</time></div>`).join('') || '<p class="piccolo-t">Niente in programma.</p>'}`;
+}
+function cardSocial(pr) {
+  const d = pr.dati, cs = pr.stato?.controlli?.social, acc = cs?.account || [];
+  const altri = (d.social || []).filter(x => x.rete !== 'instagram' || !acc.some(a => a.utente === x.utente));
+  return `<div class="card"><div class="card-testa"><h3>Social</h3>${cs?.quando ? `<span class="piccolo-t">aggiornato ${esc(quandoBreve(cs.quando))}</span>` : ''}</div>
+    ${acc.map(a => `<div class="social-acc">
+      <div class="sa-testa"><a href="https://www.instagram.com/${esc(a.utente)}/" target="_blank" rel="noopener" class="pf ig on"><i></i>@${esc(a.utente)}</a>${a.errore ? `<span class="chip ko">${esc(a.errore)}</span>` : ''}</div>
+      <div class="sa-num"><div><b>${fmtNum(a.follower)}</b><span>follower${a.variazione_7 != null ? `<br><em class="${a.variazione_7 >= 0 ? 'su' : 'giu'}">${a.variazione_7 >= 0 ? '+' : ''}${fmtNum(a.variazione_7)} in 7 giorni</em>` : ''}</span></div>
+        <div><b>${fmtNum(a.post)}</b><span>post</span></div>${sparkFollower(a.storico)}</div>
+      ${(a.ultimi || []).length ? `<div class="sa-post">${a.ultimi.slice(0, 4).map(m => `<a href="${esc(m.link || '#')}" target="_blank" rel="noopener"><span>${esc(new Date(m.quando).toLocaleDateString('it-IT', {day: 'numeric', month: 'short'}))}</span><b>♥ ${fmtNum(m.like)}</b><span>💬 ${fmtNum(m.commenti)}</span></a>`).join('')}</div>` : ''}
+    </div>`).join('')}
+    ${cs && !cs.ok && !acc.length ? `<p class="nota ko">${esc(cs.dettaglio)}</p>` : ''}
+    ${(d.social || []).length && !cs ? '<p class="piccolo-t">I numeri arrivano al prossimo controllo (premi “Controlla ora”).</p>' : ''}
+    ${altri.length ? `<div class="piatt" style="margin-top:${acc.length ? 14 : 0}px">${altri.map(x => { const l = linkProfilo(x); return `<a class="pf ${x.rete === 'facebook' ? 'fb' : x.rete === 'tiktok' ? 'tt' : 'ig'} on" ${l ? `href="${esc(l)}" target="_blank" rel="noopener"` : ''}><i></i>${esc(RETI[x.rete] || x.rete)}${x.utente ? ' @' + esc(x.utente) : ''}</a>`; }).join('')}</div>` : ''}
+    ${!(d.social || []).length ? '<p class="piccolo-t">Aggiungi i profili del progetto da Impostazioni → Social.</p>' : ''}
+    <p class="piccolo-t" style="margin:16px 0 6px">Prossimi contenuti</p><div id="pj-prossimi"><p class="piccolo-t"><span class="gira"></span> Carico…</p></div>
+    <p class="piccolo-t" style="margin:16px 0 6px">Pagine della dashboard collegate</p>
+    <div class="chips" style="margin:0">${S.pagine.map(p => `<label class="chip sel-chip"><input type="checkbox" data-pg="${esc(p.slug)}" ${(d.pagine_social || []).includes(p.slug) ? 'checked' : ''}> ${esc(p.dati.nome || p.slug)}</label>`).join('') || '<span class="piccolo-t">Nessuna pagina</span>'}</div>
+  </div>`;
+}
 function impostazioniProgetto(pr) {
   const d = pr.dati;
   const caselle = (d.email || []).map(x => ({...x}));
@@ -1634,7 +1717,7 @@ function impostazioniProgetto(pr) {
     <label>Link webmail<input data-k="webmail" value="${esc(x.webmail || '')}" placeholder="https://… (facoltativo)"></label></div></div>`;
   apri(`<h2>Impostazioni progetto</h2><p class="mute" style="margin-top:-2px">${esc(d.nome)}</p>
     <div class="tabs" role="tablist">
-      <button class="attiva" data-tab="gen">Generale</button><button data-tab="sito">Sito</button><button data-tab="mail">Email</button><button data-tab="avvisi">Avvisi</button>
+      <button class="attiva" data-tab="gen">Generale</button><button data-tab="sito">Sito</button><button data-tab="mail">Email</button><button data-tab="social">Social</button><button data-tab="avvisi">Avvisi</button>
     </div>
     <div data-pan="gen">
       <div class="due"><label>Nome<input id="ip-nome" value="${esc(d.nome || '')}"></label><label>Fase<input id="ip-fase" value="${esc(d.fase || '')}" placeholder="es. Sviluppo, Lancio, Attivo"></label></div>
@@ -1657,6 +1740,15 @@ function impostazioniProgetto(pr) {
       <div id="ip-caselle">${caselle.map(rigaCasella).join('')}</div>
       <div class="riga-btn" style="margin-top:12px"><button class="btn piccolo" type="button" id="ip-add-casella">${icona('plus')}Aggiungi casella</button></div>
     </div>
+    <div data-pan="social" hidden>
+      <p class="piccolo-t" style="margin-top:14px">Profili del progetto. Per Instagram (account business o creator) il motore legge follower e ultimi post ogni 6 ore come dati pubblici: non servono chiavi. Facebook e TikTok per ora compaiono come link.</p>
+      <div id="ip-social">${socialRighe(d.social || [])}</div>
+      <div class="riga-btn" style="margin-top:10px"><button class="btn piccolo" type="button" id="ip-add-social">${icona('plus')}Aggiungi profilo</button></div>
+      <h3 style="margin-top:22px">Calendario dei contenuti</h3>
+      <p class="piccolo-t">Se i post del progetto partono da un altro repository GitHub (es. il calendario CSV di Event Dimension), indicalo qui: la dashboard mostra i prossimi contenuti.</p>
+      <div class="due"><label>Repository<input id="ip-cal-repo" value="${esc(d.calendario_social?.repo || '')}" autocapitalize="none" placeholder="utente/nome-repository"></label><label>File<input id="ip-cal-file" value="${esc(d.calendario_social?.file || '')}" autocapitalize="none" placeholder="calendar.csv"></label></div>
+      <p class="aiuto-campo">La chiave GitHub con cui entri deve poter leggere quel repository (Contents: Read).</p>
+    </div>
     <div data-pan="avvisi" hidden>
       <div class="interruttore" style="margin-top:14px"><div><b>Sito giù / di nuovo online</b><div class="piccolo-t">Notifica appena il sito ha un problema e quando torna a posto</div></div><label class="sw"><input type="checkbox" id="ip-av-sito" ${d.avvisi_sito !== false ? 'checked' : ''}><span></span></label></div>
       <div class="interruttore"><div><b>Nuove email</b><div class="piccolo-t">Una notifica per ogni email nuova (massimo 5 per controllo)</div></div><label class="sw"><input type="checkbox" id="ip-av-mail" ${d.avvisi_email !== false ? 'checked' : ''}><span></span></label></div>
@@ -1674,6 +1766,10 @@ function impostazioniProgetto(pr) {
   const ridisegna = () => { $('#ip-caselle').innerHTML = caselle.map(rigaCasella).join(''); collegaRimuovi(); };
   const collegaRimuovi = () => $$('#ip-caselle [data-rimuovi]').forEach((b, i) => b.onclick = () => { sincronizza(); caselle.splice(i, 1); ridisegna(); });
   collegaRimuovi();
+  const leggiSocial = () => $$('#ip-social [data-s]').map(r => Object.fromEntries($$('[data-k]', r).map(i => [i.dataset.k, i.value.trim()]))).filter(x => x.utente || x.link);
+  const collegaSocial = () => $$('#ip-social [data-rimuovi-s]').forEach((b, i) => b.onclick = () => { const v = leggiSocial(); v.splice(i, 1); $('#ip-social').innerHTML = socialRighe(v); collegaSocial(); });
+  collegaSocial();
+  $('#ip-add-social').onclick = () => { const v = $$('#ip-social [data-s]').map(r => Object.fromEntries($$('[data-k]', r).map(i => [i.dataset.k, i.value.trim()]))); v.push({rete: 'instagram'}); $('#ip-social').innerHTML = socialRighe(v); collegaSocial(); };
   $('#ip-add-casella').onclick = () => { sincronizza(); caselle.push({tipo: 'imap'}); ridisegna(); };
   $('#ip-elimina').onclick = async () => {
     if (!await conferma(`Eliminare “${d.nome}”?`, 'Si tolgono impostazioni e storico del progetto dalla dashboard. Il sito e le email non vengono toccati.')) return;
@@ -1711,6 +1807,8 @@ function impostazioniProgetto(pr) {
         blocco_bot: $('#ip-bot').checked || undefined, email: em, ntfy: $('#ip-ntfy').value.trim() || undefined,
         pannello_url: $('#ip-pan-url').value.trim() || ($('#ip-pan-key').value.trim() ? `${(($('#ip-sito').value.trim()) || 'https://' + d.dominio).replace(/\/+$/, '')}/api/dashboard/stato` : d.pannello_url),
         pannello_chiave: $('#ip-pan-key').value.trim() || d.pannello_chiave,
+        social: leggiSocial().map(x => ({rete: x.rete, utente: x.utente.replace(/^@/, '').replace(/^https?:\/\/(www\.)?(instagram|tiktok|facebook)\.com\/@?/i, '').replace(/\/.*$/, '') || undefined, link: x.link || undefined})),
+        calendario_social: $('#ip-cal-repo').value.trim() ? {repo: $('#ip-cal-repo').value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, ''), file: $('#ip-cal-file').value.trim() || 'calendar.csv'} : undefined,
         avvisi_sito: $('#ip-av-sito').checked ? undefined : false, avvisi_email: $('#ip-av-mail').checked ? undefined : false,
       });
       ['search_console', 'analytics_property', 'stripe_segreto'].forEach(k => delete d[k]);
