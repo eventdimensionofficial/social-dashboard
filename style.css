@@ -441,3 +441,15 @@ dialog::backdrop{background:rgba(10,12,18,.55);backdrop-filter:blur(2px)}
 .sa-post{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:12px}
 .sa-post a{display:flex;flex-direction:column;gap:2px;padding:8px;border:1px solid var(--bordo);border-radius:10px;background:var(--sup2);font-size:11.5px;color:var(--mute);text-decoration:none}
 .sa-post a b{color:var(--ink);font-size:13px;font-weight:600}
+
+/* costi */
+.costi-tot b{font-size:22px}
+.rosso-t{color:var(--ko)!important}
+.lista-costi{display:flex;flex-direction:column;margin:0 -4px}
+.riga-costo{display:flex;align-items:center;justify-content:space-between;gap:12px;border:0;background:transparent;padding:10px 4px;border-bottom:1px solid var(--bordo);text-align:left;cursor:pointer;color:inherit;font:inherit;border-radius:8px}
+.riga-costo:last-child{border-bottom:0}
+.riga-costo:hover{background:var(--sup2)}
+.riga-costo.spenta{opacity:.55}
+.rc-nome{min-width:0}.rc-nome b,.rc-imp b{display:block;font-weight:600;font-size:14px}
+.rc-nome small,.rc-imp small{display:block;font-size:12px;color:var(--mute)}
+.rc-imp{text-align:right;flex:none;font-variant-numeric:tabular-nums}

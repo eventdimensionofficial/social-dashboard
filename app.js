@@ -1400,6 +1400,66 @@ async function leggiProgetti() {
     return {slug: d.name, dati: jsyaml.load(p.testo) || {}, sha: p.sha, stato: st.testo ? JSON.parse(st.testo) : null};
   }))).filter(Boolean).sort((a, b) => (a.dati.nome || a.slug).localeCompare(b.dati.nome || b.slug));
 }
+/* ------------------------------------------------------------ costi e rinnovi */
+const FREQ = {mensile: ['Mensile', 1], trimestrale: ['Ogni 3 mesi', 3], semestrale: ['Ogni 6 mesi', 6], annuale: ['Annuale', 12], biennale: ['Ogni 2 anni', 24], una_tantum: ['Una tantum', 0]};
+const CATEGORIE = {hosting: '🖥️ Hosting', dominio: '🌐 Dominio', email: '📧 Email', software: '🧩 App e software', pubblicita: '📣 Pubblicità', servizi: '🤝 Servizi', altro: '📦 Altro'};
+const numImporto = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return isNaN(n) ? 0 : n; };
+function prossimoRinnovo(data, mesi) {
+  if (!data) return null;
+  const oggiD = new Date(); oggiD.setHours(0, 0, 0, 0);
+  let d = new Date(data + 'T00:00:00'); if (isNaN(d)) return null;
+  const giorno = d.getDate();
+  while (mesi && d < oggiD) { const n = new Date(d.getFullYear(), d.getMonth() + mesi, 1); n.setDate(Math.min(giorno, new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate())); d = n; }
+  if (d < oggiD) return null;
+  return {data: d, giorni: Math.round((d - oggiD) / 864e5)};
+}
+function calcolaCosti(d) {
+  let anno = 0, mese = 0; const rinnovi = [];
+  (d.costi || []).forEach((c, i) => {
+    const imp = numImporto(c.importo), m = (FREQ[c.frequenza || 'annuale'] || FREQ.annuale)[1];
+    if (m) { anno += imp * 12 / m; mese += imp / m; }
+    const r = c.attivo === false ? null : prossimoRinnovo(c.rinnovo, m);
+    if (r) rinnovi.push({...r, nome: c.nome, importo: imp, automatico: !!c.automatico, i});
+  });
+  rinnovi.sort((a, b) => a.data - b.data);
+  return {anno, mese, rinnovi};
+}
+function cardCosti(pr) {
+  const d = pr.dati, cc = calcolaCosti(d), voci = d.costi || [];
+  const quando = r => r.giorni === 0 ? 'oggi' : r.giorni === 1 ? 'domani' : `tra ${r.giorni} g`;
+  return `<div class="card"><div class="card-testa"><h3>Costi e rinnovi</h3><button class="btn piccolo" id="pj-costo-nuovo">${icona('plus')}Spesa</button></div>
+    ${voci.length ? `<div class="sa-num costi-tot"><div><b>${euro(cc.anno)}</b><span>all'anno</span></div><div><b>${euro(cc.mese)}</b><span>al mese</span></div></div>
+      ${cc.rinnovi.length ? `<p class="piccolo-t" style="margin:14px 0 6px">Prossimi rinnovi</p>${cc.rinnovi.slice(0, 3).map(r => `<div class="mail2"><b class="${r.giorni <= 7 ? 'rosso-t' : ''}">${esc(quando(r))}</b><span>${esc(r.nome)}${r.automatico ? ' · automatico' : ''}</span><time>${euro(r.importo)}</time></div>`).join('')}` : ''}
+      <p class="piccolo-t" style="margin:14px 0 6px">Tutte le spese</p>
+      <div class="lista-costi">${voci.map((c, i) => { const f = FREQ[c.frequenza || 'annuale'] || FREQ.annuale; const r = prossimoRinnovo(c.rinnovo, f[1]);
+        return `<button class="riga-costo ${c.attivo === false ? 'spenta' : ''}" data-costo="${i}"><span class="rc-nome"><b>${esc(c.nome)}</b><small>${esc(CATEGORIE[c.categoria] || CATEGORIE.altro)}${r ? ' · rinnovo ' + r.data.toLocaleDateString('it-IT', {day: 'numeric', month: 'short', year: 'numeric'}) : ''}${c.attivo === false ? ' · disattivata' : ''}</small></span><span class="rc-imp"><b>${euro(numImporto(c.importo))}</b><small>${esc(f[0].toLowerCase())}</small></span></button>`; }).join('')}</div>`
+    : '<p class="piccolo-t">Segna hosting, dominio, email e abbonamenti: vedi quanto costa il progetto all\'anno e ti avviso 7 giorni e 1 giorno prima di ogni rinnovo.</p>'}
+  </div>`;
+}
+function modificaCosto(pr, i) {
+  const d = pr.dati, nuovo = i == null, c = nuovo ? {frequenza: 'annuale', categoria: 'hosting', automatico: true} : d.costi[i];
+  apri(`<h2>${nuovo ? 'Nuova spesa' : 'Modifica spesa'}</h2>
+    <label>Nome<input id="co-nome" value="${esc(c.nome || '')}" placeholder="es. Hosting SiteGround"></label>
+    <div class="due"><label>Categoria<select id="co-cat">${Object.entries(CATEGORIE).map(([k, t]) => `<option value="${k}" ${c.categoria === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label>Importo (€)<input id="co-imp" inputmode="decimal" value="${esc(c.importo ?? '')}" placeholder="es. 119,88"></label></div>
+    <div class="due"><label>Ogni quanto<select id="co-freq">${Object.entries(FREQ).map(([k, [t]]) => `<option value="${k}" ${(c.frequenza || 'annuale') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label>Prossimo rinnovo<input id="co-data" type="date" value="${esc(c.rinnovo || '')}"></label></div>
+    <label class="check"><input type="checkbox" id="co-auto" ${c.automatico ? 'checked' : ''}> Si rinnova da solo (addebito automatico)</label>
+    <label class="check"><input type="checkbox" id="co-att" ${c.attivo === false ? '' : 'checked'}> Spesa attiva</label>
+    <label>Note<input id="co-note" value="${esc(c.note || '')}" placeholder="facoltative"></label>
+    <div class="riga-btn">${nuovo ? '' : '<button class="btn pericolo piccolo" id="co-del">Elimina</button>'}<span class="spazio"></span><button class="btn" data-chiudi>Annulla</button><button class="btn primario" id="co-ok">Salva</button></div>`);
+  $('#co-ok').onclick = async () => {
+    const nome = $('#co-nome').value.trim(); if (!nome) return avviso('Scrivi il nome della spesa', true);
+    const imp = numImporto($('#co-imp').value);
+    const v = {nome, categoria: $('#co-cat').value, importo: imp, frequenza: $('#co-freq').value, rinnovo: $('#co-data').value || undefined,
+      automatico: $('#co-auto').checked || undefined, attivo: $('#co-att').checked ? undefined : false, note: $('#co-note').value.trim() || undefined};
+    Object.keys(v).forEach(k => v[k] === undefined && delete v[k]);
+    d.costi = d.costi || []; nuovo ? d.costi.push(v) : d.costi[i] = v;
+    try { await salvaProgetto(pr, `Progetto ${pr.slug}: costi`); chiudi(); avviso('Spesa salvata'); mostra(); } catch (x) { avviso(x.message, true); }
+  };
+  if ($('#co-del')) $('#co-del').onclick = async () => { d.costi.splice(i, 1); try { await salvaProgetto(pr, `Progetto ${pr.slug}: costi`); chiudi(); mostra(); } catch (x) { avviso(x.message, true); } };
+}
+
 async function salvaProgetto(pr, msg) {
   pr.sha = await scriviFile(`progetti/${pr.slug}/progetto.yaml`, intestaProgetto + jsyaml.dump(pr.dati, {lineWidth: -1}), pr.sha, msg);
 }
@@ -1426,6 +1486,7 @@ VISTE.progetti = async el => {
       <div class="chips">
         ${c.sito ? `<span class="chip ${c.sito.ok ? '' : 'ko'}">${c.sito.ok ? 'Online' : 'Offline'}${st.uptime_30 != null ? ' · ' + st.uptime_30 + '%' : ''}</span>` : ''}
         ${c.email?.non_lette != null ? `<span class="chip">📧 ${c.email.non_lette} da leggere</span>` : ''}
+        ${(pr.dati.costi || []).length ? `<span class="chip">💳 ${euro(calcolaCosti(pr.dati).anno)}/anno</span>` : ''}
         ${(c.social?.account || []).filter(a => a.follower != null).map(a => `<span class="chip">👥 ${fmtNum(a.follower)}${a.variazione_7 ? ` (${a.variazione_7 > 0 ? '+' : ''}${fmtNum(a.variazione_7)})` : ''}</span>`).join('')}
         ${prossima ? `<span class="chip ${prossima.giorni <= 7 ? 'ko' : ''}">⏰ ${esc(prossima.nome)} ${prossima.giorni}g</span>` : ''}
         ${(pr.dati.cose_da_fare || []).filter(x => !x.fatto).length ? `<span class="chip">☑︎ ${(pr.dati.cose_da_fare || []).filter(x => !x.fatto).length} da fare</span>` : ''}
@@ -1546,6 +1607,7 @@ VISTE.progetto = async el => {
       <div class="colonna">
         ${elencoModificabile(pr, 'traguardi', 'Avanzamento', {pct: av ?? 0, segnaposto: 'Nuovo traguardo (es. Sito online)'})}
         ${elencoModificabile(pr, 'cose_da_fare', 'Cose da fare', {segnaposto: 'Cosa c\'è da fare'})}
+        ${cardCosti(pr)}
         ${elencoModificabile(pr, 'scadenze', 'Scadenze', {data: true})}
         ${elencoModificabile(pr, 'link', 'Link rapidi', {url: true})}
         <div class="card"><h3>Note</h3><textarea id="pj-note" placeholder="Appunti sul progetto">${esc(d.note || '')}</textarea><div class="riga-btn" style="margin-top:10px"><button class="btn piccolo" id="pj-note-ok">Salva note</button></div></div>
@@ -1555,6 +1617,8 @@ VISTE.progetto = async el => {
   if ($('#pj-cambia')) $('#pj-cambia').onchange = e => { S.progetto = e.target.value; mostra(); };
   if (d.sito || d.dominio) provaDalDispositivo(d.sito || `https://${d.dominio}`).then(r => { const x = $('#pj-disp'); if (x) x.innerHTML = r; });
   $('#pj-imp').onclick = () => impostazioniProgetto(pr);
+  $('#pj-costo-nuovo').onclick = () => modificaCosto(pr);
+  $$('[data-costo]').forEach(b => b.onclick = () => modificaCosto(pr, +b.dataset.costo));
   $('#pj-ora').onclick = e => controllaProgetto(pr, e.currentTarget);
   if (d.pannello_url && d.pannello_chiave) pannelloSito(d, $('#pj-pannello'));
   $('#pj-note-ok').onclick = async () => { d.note = $('#pj-note').value; try { await salvaProgetto(pr, `Progetto ${pr.slug}: note`); avviso('Note salvate'); } catch (x) { avviso(x.message, true); } };
@@ -1774,7 +1838,7 @@ function impostazioniProgetto(pr) {
     <div data-pan="avvisi" hidden>
       <div class="interruttore" style="margin-top:14px"><div><b>Sito giù / di nuovo online</b><div class="piccolo-t">Notifica appena il sito ha un problema e quando torna a posto</div></div><label class="sw"><input type="checkbox" id="ip-av-sito" ${d.avvisi_sito !== false ? 'checked' : ''}><span></span></label></div>
       <div class="interruttore"><div><b>Nuove email</b><div class="piccolo-t">Una notifica per ogni email nuova (massimo 5 per controllo)</div></div><label class="sw"><input type="checkbox" id="ip-av-mail" ${d.avvisi_email !== false ? 'checked' : ''}><span></span></label></div>
-      <p class="piccolo-t" style="margin-top:12px">Certificato, dominio, DNS, liste nere e scadenze avvisano sempre quando c'è un problema. Il lunedì mattina arriva il riepilogo di tutti i progetti.</p>
+      <p class="piccolo-t" style="margin-top:12px">Certificato, dominio, DNS, liste nere, scadenze e rinnovi delle spese (7 giorni e 1 giorno prima) avvisano sempre. Il lunedì mattina arriva il riepilogo di tutti i progetti.</p>
       <label>Canale ntfy (vuoto = quello di Riviera Xperience)<input id="ip-ntfy" value="${esc(d.ntfy || '')}"></label>
     </div>
     <p id="ip-err" class="nota ko" hidden></p>
@@ -2059,6 +2123,9 @@ VISTE.stato = async el => {
   const tutti = pj.flatMap(x => (x.stato?.storico_ms || []).filter(p => p.ms != null && Date.parse(p.t) > Date.now() - 864e5).map(p => p.ms));
   const email = pj.reduce((a, x) => a + (x.stato?.controlli?.email?.non_lette || 0), 0);
   const attive = pg.filter(x => x.p.dati.attivo !== false).length;
+  const costiTot = {anno: 0, rinnovi: []};
+  pj.forEach(x => { const cc = calcolaCosti(x.dati); costiTot.anno += cc.anno; cc.rinnovi.forEach(r => costiTot.rinnovi.push({...r, pj: x})); });
+  costiTot.rinnovi.sort((a, b) => a.data - b.data);
   const giorniA = (c, re) => { const m = (c?.dettaglio || '').match(re); return m ? +m[1] : null; };
   $('#mo-corpo').innerHTML = `
     <div class="card banner-stato ${livello}"><span class="pulsa ${livello}"></span><div><b>${esc(titolo)}</b><span>${ultimo ? `Ultimo controllo ${esc(quandoBreve(ultimo))} · si ripete ogni 30 minuti` : 'In attesa del primo controllo'}</span></div></div>
@@ -2067,6 +2134,7 @@ VISTE.stato = async el => {
       <div class="card"><span>Online 30 giorni</span><b>${up.length ? (up.reduce((a, b) => a + b, 0) / up.length).toFixed(2).replace('.', ',') + '%' : '—'}</b></div>
       <div class="card"><span>Pagine social attive</span><b>${attive}<small> / ${pg.length}</small></b></div>
       <div class="card"><span>Email da leggere</span><b>${email}</b></div>
+      ${costiTot.anno ? `<div class="card"><span>Costi all'anno</span><b>${euro(costiTot.anno)}</b></div>` : ''}
     </div>
     <div class="griglia2">
       <div class="colonna">
@@ -2091,6 +2159,8 @@ VISTE.stato = async el => {
         <div class="card"><div class="card-testa"><h3>Da controllare</h3><span class="badge ${problemi.length ? 'warn' : 'ok'}">${problemi.length || 'Niente'}</span></div>
           ${problemi.length ? `<ul class="controlli">${problemi.map(x => `<li class="ko" data-vai-pj="${esc(x.pj || '')}" data-vai-pg="${esc(x.pg || '')}"><span class="esito">!</span><div><b>${esc(x.dove)} · ${esc(x.cosa)}</b><div>${esc(x.det)}</div></div></li>`).join('')}</ul>` : '<div class="vuoto">Nessun problema aperto 👌</div>'}
         </div>
+        ${costiTot.rinnovi.length ? `<div class="card"><div class="card-testa"><h3>Prossimi rinnovi</h3><span class="piccolo-t">${euro(costiTot.anno)} all'anno</span></div>
+          ${costiTot.rinnovi.slice(0, 5).map(r => `<div class="mail2" data-vai-pj="${esc(r.pj.slug)}" style="cursor:pointer"><b class="${r.giorni <= 7 ? 'rosso-t' : ''}">${r.giorni === 0 ? 'oggi' : r.giorni === 1 ? 'domani' : 'tra ' + r.giorni + ' g'}</b><span>${esc(r.pj.dati.nome || r.pj.slug)} · ${esc(r.nome)}</span><time>${euro(r.importo)}</time></div>`).join('')}</div>` : ''}
         <div class="card"><div class="card-testa"><h3>Pagine social</h3></div>
           ${pg.length ? pg.map(x => {
             const d = x.p.dati, cl = d.attivo === false ? 'nd' : x.errori.length || x.v?.ok === false ? 'warn' : 'ok';
